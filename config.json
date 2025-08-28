@@ -1,0 +1,8 @@
+{
+    "bot_token": "YOUR_TELEGRAM_BOT_TOKEN",
+    "radio_channel": "YOUR_RADIO_CHANNEL_ID",
+    "file_channel": "YOUR_FILE_CHANNEL_ID",
+    "qbt_host": "http://localhost:8080",
+    "qbt_username": "admin",
+    "qbt_password": "adminadmin"
+}

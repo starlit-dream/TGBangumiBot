@@ -358,6 +358,45 @@ class BangumiService:
     def get_all_bangumis(self) -> dict[str, dict]:
         return self.bangumis
 
+    @staticmethod
+    def _extract_magnet(row) -> tuple[str, str]:
+        """
+        从表格行提取磁力链接和标题。
+        返回 (magnet, title)，失败时返回 ('', '')。
+        Mikan 页面磁力链接可能在：
+          1. td[0] input[data-magnet]
+          2. td[1] a.js-magnet[data-clipboard-text]
+          3. td[1] a.magnet-link-wrap href（旧版 /Home/Episode/{hash}，需拼接）
+        标题在 td[1] a.magnet-link-wrap 的文字。
+        """
+        tds = row.select("td")
+        magnet = ""
+        title = ""
+
+        # 标题
+        if len(tds) > 1:
+            title_a = tds[1].select_one("a.magnet-link-wrap")
+            title = title_a.get_text(strip=True) if title_a else tds[1].get_text(strip=True)
+
+        # 1. input[data-magnet]
+        inp = row.select_one("input[data-magnet]")
+        if inp:
+            magnet = str(inp.get("data-magnet") or "")
+
+        # 2. a.js-magnet[data-clipboard-text]
+        if not magnet:
+            js_a = row.select_one("a.js-magnet[data-clipboard-text]")
+            if js_a:
+                magnet = str(js_a.get("data-clipboard-text") or "")
+
+        # 3. 旧版 a[href^='magnet']
+        if not magnet:
+            old_a = row.select_one("a[href^='magnet']")
+            if old_a:
+                magnet = str(old_a.get("href") or "")
+
+        return magnet, title
+
     async def _process_torrent_row(
         self,
         row,
@@ -370,18 +409,19 @@ class BangumiService:
     ) -> bool:
         """处理单行种子数据。返回 True 表示已处理过该 hash（停止继续遍历）；False 表示是新条目已推送。"""
         try:
-            magnet_cell = row.select_one("a[href^='magnet']")
-            if not magnet_cell:
+            magnet, title = self._extract_magnet(row)
+            if not magnet:
                 return False
-            magnet = magnet_cell["href"]
 
             # 兼容 SHA1（40位）和 SHA256（64位）btih hash
-            match = re.search(r"btih:([0-9a-fA-F]{40,64})", magnet)
+            match = re.search(r"btih:([0-9a-fA-F]{40,64})", magnet, re.IGNORECASE)
             if not match:
+                logger.debug(f"行无有效 btih hash，跳过 | title={title!r}")
                 return False
             torrent_hash = match.group(1).upper()
 
-            title = row.select("td")[1].get_text(strip=True) if len(row.select("td")) > 1 else "未知标题"
+            if not title:
+                title = "未知标题"
 
             if torrent_hash == (info.get("last_sent_hash") or ""):
                 return True  # 已处理过，停止遍历
@@ -720,22 +760,37 @@ class BangumiService:
         matched_row = None
         matched_title = ""
         for row in rows_to_check:
-            tds = row.select("td")
-            if len(tds) < 2:
+            _, title = self._extract_magnet(row)
+            if not title:
+                tds = row.select("td")
+                title = tds[1].get_text(strip=True) if len(tds) > 1 else ""
+            if not title:
                 continue
-            title = tds[1].get_text(strip=True)
             if any(pat.search(title) for pat in compiled):
                 matched_row = row
                 matched_title = title
                 break
 
         if not matched_row:
-            return False, f"未在 Mikan 找到第 {episode} 集的种子（可尝试更换字幕组）"
+            # 调试：打印前5行标题帮助排查
+            sample_titles = []
+            for row in rows_to_check[:5]:
+                _, t = self._extract_magnet(row)
+                if t:
+                    sample_titles.append(t)
+            logger.warning(
+                f"未找到第 {episode} 集 | bgm_id={bgm_id} "
+                f"sample_titles={sample_titles}"
+            )
+            return False, (
+                f"未在 Mikan 找到第 {episode} 集的种子\n"
+                f"页面前几条标题：\n" + "\n".join(f"  · {t}" for t in sample_titles)
+                if sample_titles else f"未在 Mikan 找到第 {episode} 集的种子（可尝试更换字幕组）"
+            )
 
-        magnet_cell = matched_row.select_one("a[href^='magnet']")
-        if not magnet_cell:
-            return False, "找到标题但未找到磁力链接"
-        magnet = magnet_cell["href"]
+        magnet, _ = self._extract_magnet(matched_row)
+        if not magnet:
+            return False, f"找到标题但无法提取磁力链接\n{matched_title}"
 
         if qbittorrent_service:
             try:

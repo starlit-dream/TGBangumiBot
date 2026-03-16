@@ -79,6 +79,16 @@ class Handlers:
         dp.callback_query.register(self.cb_setsub_pick,          F.data.startswith("setsub_pick:"))
         dp.callback_query.register(self.cb_setsub_manual,        F.data.startswith("setsub_manual:"))
         dp.callback_query.register(self.cb_setsub_cancel,        F.data == "setsub_cancel")
+        # 下载状态
+        dp.callback_query.register(self.cb_status_refresh,       F.data == "status_refresh")
+        # 管理面板
+        dp.callback_query.register(self.cb_manage_toggle,        F.data.startswith("manage_toggle:"))
+        dp.callback_query.register(self.cb_manage_close,         F.data == "manage_close")
+        # 重置进度
+        dp.callback_query.register(self.cb_reset_bgm,            F.data.startswith("reset_bgm:"))
+        dp.callback_query.register(self.cb_reset_cancel,         F.data == "reset_cancel")
+        # 日志过滤
+        dp.callback_query.register(self.cb_logs_filter,          F.data.startswith("logs_filter:"))
 
     def _is_admin(self, message: types.Message) -> bool:
         if not self.admin_id:
@@ -102,7 +112,13 @@ class Handlers:
             "/remove - 删除订阅\n"
             "/check - 立即检查更新\n"
             "/force_dl - 强制下载指定集数\n"
-            "/set_sub - 设置/更换字幕组\n\n"
+            "/set_sub - 设置/更换字幕组\n"
+            "/manage - 暂停/恢复订阅\n"
+            "/reset_progress - 重置推送进度\n"
+            "/status - qBittorrent 下载状态\n"
+            "/stats - 统计信息\n"
+            "/backup - 备份订阅数据\n"
+            "/logs - 查看最近日志\n\n"
             "提示：/add 需要 Bangumi ID 和 Mikan ID。"
         )
 
@@ -693,4 +709,277 @@ class Handlers:
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text("已取消。")
+        await cb.answer()
+
+    # ── /status 下载进度查询 ───────────────────────────────────────────────────
+
+    async def cmd_status(self, message: types.Message):
+        """查询 qBittorrent 当前下载队列。"""
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        await self._send_qbt_status(message, reply=True)
+
+    async def _send_qbt_status(self, target, reply: bool = False):
+        """生成并发送 qBittorrent 状态消息，附带刷新按钮。"""
+        if not self.qbittorrent_service:
+            text = "qBittorrent 未连接。"
+        else:
+            try:
+                torrents = self.qbittorrent_service.get_torrents()
+            except Exception as e:
+                text = f"获取下载列表失败：{e}"
+                torrents = None
+
+            if torrents is None:
+                text = "获取下载列表失败。"
+            elif not torrents:
+                text = "当前下载队列为空。"
+            else:
+                _state_map = {
+                    "downloading": "下载中", "uploading": "做种",
+                    "stalledDL": "等待", "stalledUP": "做种等待",
+                    "pausedDL": "已暂停", "pausedUP": "已暂停",
+                    "queuedDL": "排队", "queuedUP": "排队",
+                    "checkingDL": "校验", "checkingUP": "校验",
+                    "error": "错误", "missingFiles": "文件缺失",
+                    "allocating": "分配空间", "metaDL": "获取元数据",
+                }
+                lines = [f"📥 下载队列（共 {len(torrents)} 项）", ""]
+                for t in torrents[:20]:  # 最多显示20条
+                    name = (t.get("name") or "未知")[:40]
+                    state = _state_map.get(t.get("state", ""), t.get("state", "未知"))
+                    progress = int((t.get("progress") or 0) * 100)
+                    size_mb = int((t.get("size") or 0) / 1024 / 1024)
+                    lines.append(f"▸ {name}")
+                    lines.append(f"  {state} | {progress}% | {size_mb} MB")
+                if len(torrents) > 20:
+                    lines.append(f"\n...还有 {len(torrents)-20} 项未显示")
+                text = "\n".join(lines)
+
+        builder = InlineKeyboardBuilder()
+        builder.button(text="🔄 刷新", callback_data="status_refresh")
+        markup = builder.as_markup()
+
+        if reply and hasattr(target, "answer"):
+            await target.answer(text, reply_markup=markup)
+        elif hasattr(target, "edit_text"):
+            try:
+                await target.edit_text(text, reply_markup=markup)
+            except Exception:
+                pass
+
+    # ── /reset_progress 重置订阅进度 ─────────────────────────────────────────
+
+    async def cmd_reset_progress(self, message: types.Message):
+        """选择番剧后一键清空 last_sent_hash / sent_hashes。"""
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        bangumis = self.bangumi_service.get_all_bangumis()
+        if not bangumis:
+            await message.answer("当前没有订阅。")
+            return
+        builder = InlineKeyboardBuilder()
+        for bgm_id, info in bangumis.items():
+            name = info.get("mainname") or bgm_id
+            nowep = info.get("nowep", 0)
+            builder.button(text=f"《{name}》（已推 {nowep} 集）", callback_data=f"reset_bgm:{bgm_id}")
+        builder.button(text="取消", callback_data="reset_cancel")
+        builder.adjust(1)
+        await message.answer("选择要重置进度的番剧（将清空已推送记录，下次检查会重新推送）：",
+                             reply_markup=builder.as_markup())
+
+    # ── /manage 暂停/恢复订阅 ─────────────────────────────────────────────────
+
+    async def cmd_manage(self, message: types.Message):
+        """展示所有番剧的启用状态，可直接切换。"""
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        bangumis = self.bangumi_service.get_all_bangumis()
+        if not bangumis:
+            await message.answer("当前没有订阅。")
+            return
+        await self._send_manage_keyboard(message, bangumis, reply=True)
+
+    async def _send_manage_keyboard(self, target, bangumis: dict, reply: bool = False):
+        builder = InlineKeyboardBuilder()
+        for bgm_id, info in bangumis.items():
+            name = info.get("mainname") or bgm_id
+            active = info.get("active", info.get("enabled", True))
+            icon = "✅" if active else "⏸"
+            builder.button(
+                text=f"{icon} 《{name}》",
+                callback_data=f"manage_toggle:{bgm_id}"
+            )
+        builder.button(text="关闭", callback_data="manage_close")
+        builder.adjust(1)
+        text = "番剧管理\n✅ = 已启用  ⏸ = 已暂停\n点击切换状态："
+        if reply and hasattr(target, "answer"):
+            await target.answer(text, reply_markup=builder.as_markup())
+        elif hasattr(target, "edit_text"):
+            try:
+                await target.edit_text(text, reply_markup=builder.as_markup())
+            except Exception:
+                pass
+
+    # ── /stats 统计信息 ───────────────────────────────────────────────────────
+
+    async def cmd_stats(self, message: types.Message):
+        """显示订阅统计与 qBittorrent 状态汇总。"""
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        bangumis = self.bangumi_service.get_all_bangumis()
+        active_count = sum(1 for v in bangumis.values() if v.get("active", True))
+        paused_count = len(bangumis) - active_count
+        total_ep_pushed = sum(v.get("nowep", 0) for v in bangumis.values())
+
+        lines = [
+            "📊 统计信息",
+            "",
+            f"订阅番剧：{len(bangumis)} 部（启用 {active_count} / 暂停 {paused_count}）",
+            f"累计推送：{total_ep_pushed} 集",
+            "",
+        ]
+
+        if self.qbittorrent_service:
+            try:
+                torrents = self.qbittorrent_service.get_torrents()
+                downloading = sum(1 for t in torrents if "DL" in t.get("state", "").upper() or t.get("state") == "downloading")
+                total_size_gb = sum(t.get("size", 0) for t in torrents) / 1024**3
+                lines.append(f"qBittorrent：{len(torrents)} 个种子，下载中 {downloading} 个")
+                lines.append(f"总占用：{total_size_gb:.1f} GB")
+            except Exception as e:
+                lines.append(f"qBittorrent：获取失败（{e}）")
+        else:
+            lines.append("qBittorrent：未连接")
+
+        await message.answer("\n".join(lines))
+
+    # ── /backup 数据备份 ──────────────────────────────────────────────────────
+
+    async def cmd_backup(self, message: types.Message):
+        """将 bangumis.json 作为文件发送给管理员。"""
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        import os
+        path = self.bangumi_service.bangumis_file
+        if not os.path.exists(path):
+            await message.answer("数据文件不存在。")
+            return
+        try:
+            from aiogram.types import FSInputFile
+            doc = FSInputFile(path, filename="bangumis_backup.json")
+            await message.answer_document(doc, caption="bangumis.json 备份")
+        except Exception as e:
+            await message.answer(f"备份失败：{e}")
+
+    # ── /logs 日志查询 ────────────────────────────────────────────────────────
+
+    async def cmd_logs(self, message: types.Message):
+        """发送最近日志，附级别过滤按钮。"""
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        await self._send_logs(message, level_filter="", reply=True)
+
+    async def _send_logs(self, target, level_filter: str = "", reply: bool = False):
+        from utils.logger import read_recent_logs
+        lines = read_recent_logs(n=30, level_filter=level_filter)
+        if not lines:
+            text = "暂无日志记录。"
+        else:
+            # Telegram 消息最大 4096 字符，截断超长内容
+            content = "\n".join(lines)
+            if len(content) > 3800:
+                content = "...（已截断）\n" + content[-3700:]
+            label = f"【{level_filter}】" if level_filter else "【全部】"
+            text = f"📋 最近日志 {label}\n\n<pre>{content}</pre>"
+
+        builder = InlineKeyboardBuilder()
+        builder.button(text="全部",    callback_data="logs_filter:")
+        builder.button(text="INFO",    callback_data="logs_filter:INFO")
+        builder.button(text="WARNING", callback_data="logs_filter:WARNING")
+        builder.button(text="ERROR",   callback_data="logs_filter:ERROR")
+        builder.button(text="DEBUG",   callback_data="logs_filter:DEBUG")
+        builder.adjust(5)
+        markup = builder.as_markup()
+
+        if reply and hasattr(target, "answer"):
+            await target.answer(text, parse_mode="HTML", reply_markup=markup)
+        elif hasattr(target, "edit_text"):
+            try:
+                await target.edit_text(text, parse_mode="HTML", reply_markup=markup)
+            except Exception:
+                pass
+
+    # ── Callback handlers for status / manage / reset / logs ─────────────────
+
+    async def cb_status_refresh(self, cb: types.CallbackQuery):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        msg = _cb_message(cb)
+        if msg:
+            await self._send_qbt_status(msg, reply=False)
+        await cb.answer("已刷新")
+
+    async def cb_manage_toggle(self, cb: types.CallbackQuery):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        bgm_id = (cb.data or "").split(":", 1)[1]
+        info = self.bangumi_service.get_all_bangumis().get(bgm_id)
+        if not info:
+            await cb.answer("番剧不存在。", show_alert=True)
+            return
+        current = info.get("active", info.get("enabled", True))
+        self.bangumi_service.update_bangumi(bgm_id, "active", not current)
+        name = info.get("mainname", bgm_id)
+        await cb.answer(f"{'已暂停' if current else '已恢复'}《{name}》")
+        msg = _cb_message(cb)
+        if msg:
+            await self._send_manage_keyboard(msg, self.bangumi_service.get_all_bangumis(), reply=False)
+
+    async def cb_manage_close(self, cb: types.CallbackQuery):
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已关闭管理面板。")
+        await cb.answer()
+
+    async def cb_reset_bgm(self, cb: types.CallbackQuery):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        bgm_id = (cb.data or "").split(":", 1)[1]
+        info = self.bangumi_service.get_all_bangumis().get(bgm_id)
+        if not info:
+            await cb.answer("番剧不存在。", show_alert=True)
+            return
+        self.bangumi_service.update_bangumi(bgm_id, "last_sent_hash", "")
+        self.bangumi_service.update_bangumi(bgm_id, "sent_hashes", [])
+        self.bangumi_service.update_bangumi(bgm_id, "nowep", 0)
+        name = info.get("mainname", bgm_id)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(f"✅ 已重置《{name}》的推送进度。\n下次检查时将重新推送所有集数。")
+        await cb.answer()
+
+    async def cb_reset_cancel(self, cb: types.CallbackQuery):
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已取消。")
+        await cb.answer()
+
+    async def cb_logs_filter(self, cb: types.CallbackQuery):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        level = (cb.data or "").split(":", 1)[1]  # 可能为空字符串
+        msg = _cb_message(cb)
+        if msg:
+            await self._send_logs(msg, level_filter=level, reply=False)
         await cb.answer()

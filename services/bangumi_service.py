@@ -479,6 +479,42 @@ class BangumiService:
             if tasks:
                 await asyncio.gather(*tasks)
 
+    def _filter_rows_by_sub(self, rows: list, info: dict) -> list:
+        """
+        若番剧配置了字幕组（sub 字段），优先返回标题包含该字幕组名的行；
+        若过滤后为空则回退到全部行，避免漏推。
+        同时按 sublang / format 做软过滤（有匹配则优先，无匹配不丢弃）。
+        """
+        sub = (info.get("sub") or "").strip()
+        sublang = [s.upper() for s in (info.get("sublang") or [])]
+        fmt = [f.upper() for f in (info.get("format") or [])]
+
+        def _title(row) -> str:
+            tds = row.select("td")
+            return tds[1].get_text(strip=True) if len(tds) > 1 else ""
+
+        # 字幕组过滤
+        if sub:
+            sub_rows = [r for r in rows if sub.lower() in _title(r).lower()]
+            if sub_rows:
+                rows = sub_rows
+            else:
+                logger.debug(f"字幕组 '{sub}' 未匹配任何行，使用全部行")
+
+        # 语言软过滤
+        if sublang:
+            lang_rows = [r for r in rows if any(l in _title(r).upper() for l in sublang)]
+            if lang_rows:
+                rows = lang_rows
+
+        # 格式软过滤
+        if fmt:
+            fmt_rows = [r for r in rows if any(f in _title(r).upper() for f in fmt)]
+            if fmt_rows:
+                rows = fmt_rows
+
+        return rows
+
     async def _check_single_bangumi(
         self,
         session: aiohttp.ClientSession,
@@ -502,6 +538,8 @@ class BangumiService:
                 return
 
             rows = table.select("tbody tr")
+            rows = self._filter_rows_by_sub(rows, info)
+
             for row in rows:
                 # 返回 True 表示遇到已处理过的 hash，停止遍历
                 if await self._process_torrent_row(
@@ -569,7 +607,7 @@ class BangumiService:
         # Mikan 页面：字幕组链接形如 /Home/PublishGroup/{id}
         for a in soup.select("a[href*='/Home/PublishGroup/']"):
             name = a.get_text(strip=True)
-            href = a.get("href", "")
+            href = str(a.get("href") or "")
             m = re.search(r"/Home/PublishGroup/(\d+)", href)
             subgroup_id = m.group(1) if m else ""
             if name and subgroup_id and subgroup_id not in seen:
@@ -635,7 +673,8 @@ class BangumiService:
         if subgroup_id:
             # Mikan 使用 <div id="subgroup-{id}"> 包裹各字幕组区块
             sg_div = soup.find(id=f"subgroup-{subgroup_id}")
-            if sg_div:
+            from bs4 import Tag
+            if sg_div and isinstance(sg_div, Tag):
                 rows_to_check = sg_div.select("table.table tbody tr")
         if not rows_to_check:
             table = soup.select_one("table.table")

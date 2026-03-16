@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+
+.venv/
+.idea/
+.claude/
+
+logs/
+*.log
+
+.docker/
+downloads/
+
+# Local/private configuration (keep config.json as a committed template)
+config.local.json
+
+# Runtime data (keep data/ directory, ignore user-specific state)
+data/bangumis.json

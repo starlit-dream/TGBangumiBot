@@ -1,7 +1,10 @@
 {
     "bot_token": "YOUR_TELEGRAM_BOT_TOKEN",
+    "admin_id": 0,
     "radio_channel": "YOUR_RADIO_CHANNEL_ID",
     "file_channel": "YOUR_FILE_CHANNEL_ID",
+    "bgm_access_token": "",
+    "check_interval_seconds": 600,
     "qbt_host": "http://localhost:8080",
     "qbt_username": "admin",
     "qbt_password": "adminadmin"

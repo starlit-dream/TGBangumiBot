@@ -1,1 +1,48 @@
-{}
+{
+    "587454": {
+        "bgmid": "587454",
+        "mikanid": 3695,
+        "mainname": "我们不可能成为恋人！绝对不行。 (※似乎可行？) 〜再次闪耀！〜",
+        "nametag": [],
+        "sub": "",
+        "sublang": [
+            "CHS"
+        ],
+        "format": [
+            "MP4",
+            "H264",
+            "AAC"
+        ],
+        "extinf": [],
+        "ep": 5,
+        "epid": [],
+        "nowep": 0,
+        "active": true,
+        "last_sent_hash": "",
+        "added_at": "2026-03-16 19:19",
+        "sent_hashes": []
+    },
+    "243981": {
+        "bgmid": "243981",
+        "mikanid": 1774,
+        "mainname": "终将成为你",
+        "nametag": [],
+        "sub": "",
+        "sublang": [
+            "CHS"
+        ],
+        "format": [
+            "MP4",
+            "H264",
+            "AAC"
+        ],
+        "extinf": [],
+        "ep": 13,
+        "epid": [],
+        "nowep": 0,
+        "active": true,
+        "last_sent_hash": "",
+        "added_at": "2026-03-16 22:06",
+        "sent_hashes": []
+    }
+}

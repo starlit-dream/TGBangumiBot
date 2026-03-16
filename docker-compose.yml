@@ -1,0 +1,17 @@
+services:
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: tgbangumibot-qbittorrent
+    environment:
+      - TZ=Asia/Shanghai
+      - WEBUI_PORT=8080
+      # PUID/PGID are mainly for Linux hosts; harmless on Windows/macOS.
+      - PUID=1000
+      - PGID=1000
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./.docker/qbittorrent/config:/config
+      - ./downloads:/downloads
+    restart: unless-stopped
+

@@ -9,7 +9,7 @@ def extract_bangumi_info(bgmid, status):
     """
     从Bangumi番组计划的条目页面提取信息
     
-    :param bgmid: Bangumi条目页面的URL
+    :param bgmid: Bangumi subject id（数字）或条目 URL
     :param status: 当前进度
     :return: 格式化后的信息字符串
     """
@@ -48,6 +48,6 @@ def extract_bangumi_info(bgmid, status):
 
 # 示例用法
 if __name__ == "__main__":
-    url = "https://bgm.tv/subject/524707"  # 替换为实际的Bangumi条目URL
+    url = "https://bgm.tv/subject/524707"  # 也可以直接传 subject id（数字）
     status = "已完结"  # 替换为实际进度
     print(extract_bangumi_info(url, status))

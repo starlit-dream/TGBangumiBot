@@ -142,16 +142,16 @@ class BangumiService:
         try:
             subject_id = int(str(bgm_id).strip())
         except Exception:
-            logger.error(f"无效的 Bangumi ID: {bgm_id}")
+            logger.error(f"无效的 Bangumi ID（无法转为整数）: {bgm_id!r}")
             return {}
         if subject_id <= 0:
-            logger.error(f"无效的 Bangumi ID: {bgm_id}")
+            logger.error(f"无效的 Bangumi ID（必须为正整数）: {bgm_id!r}")
             return {}
 
         try:
             return await self._fetch_bangumi_data(subject_id)
-        except Exception as e:
-            logger.error(f"获取 Bangumi 数据失败: {e}")
+        except Exception:
+            logger.exception(f"获取 Bangumi 数据异常 | bgm_id={subject_id}")
             return {}
 
     async def _fetch_bangumi_data(self, subject_id: int) -> dict:
@@ -162,11 +162,14 @@ class BangumiService:
                 if response.status == 200:
                     data = await response.json()
                 elif response.status == 404:
-                    logger.error(f"番剧 {subject_id} 不存在")
+                    logger.warning(f"Bangumi API: 番剧不存在 | subject_id={subject_id} url={url}")
                     return {}
                 else:
                     body = await response.text()
-                    logger.error(f"Bangumi API 请求失败: {response.status} - {body[:200]}")
+                    logger.error(
+                        f"Bangumi API 返回异常状态码 | subject_id={subject_id} "
+                        f"status={response.status} url={url} body={body[:300]!r}"
+                    )
                     return {}
 
         infobox = _infobox_to_map(data.get("infobox"))
@@ -271,8 +274,8 @@ class BangumiService:
                 for k, v in data.items():
                     migrated[str(k)] = self._migrate_entry(v)
                 return migrated
-        except Exception as e:
-            logger.error(f"读取 bangumis.json 失败：{e}")
+        except Exception:
+            logger.exception(f"读取 bangumis.json 失败 | path={self.bangumis_file}")
             return {}
 
     def _save_bangumis(self) -> None:
@@ -280,9 +283,9 @@ class BangumiService:
             os.makedirs(self.data_dir, exist_ok=True)
             with open(self.bangumis_file, "w", encoding="utf-8") as f:
                 json.dump(self.bangumis, f, ensure_ascii=False, indent=4)
-            logger.info("bangumis.json 已保存")
-        except Exception as e:
-            logger.error(f"保存文件失败：{e}")
+            logger.debug(f"bangumis.json 已保存 | path={self.bangumis_file} entries={len(self.bangumis)}")
+        except Exception:
+            logger.exception(f"保存 bangumis.json 失败 | path={self.bangumis_file}")
 
     def add_bangumi(
         self,
@@ -399,7 +402,10 @@ class BangumiService:
 
             bgm_data = await self.get_bangumi_info(bgm_id)
             if not bgm_data:
-                logger.error(f"获取番剧 {bgm_id} 数据失败")
+                logger.error(
+                    f"获取番剧信息失败，跳过推送 | bgm_id={bgm_id} name={entry.get('mainname','?')} "
+                    f"title={title!r}"
+                )
                 return False
 
             # 统一从 entry 读最新 mainname
@@ -438,11 +444,22 @@ class BangumiService:
                 f"Bangumi：https://bgm.tv/subject/{bgm_id}"
             )
             await self._send_to_channels(bot, file_channel, file_msg)
-            logger.info(f"推送: {title}")
+            logger.info(
+                f"推送成功 | bgm_id={bgm_id} name={mainname!r} ep={nowep}/{ep_count} "
+                f"hash={torrent_hash[:8]}… title={title!r}"
+            )
             return False  # 新条目已推送，继续遍历剩余行
 
-        except Exception as e:
-            logger.error(f"处理种子失败: {e}")
+        except Exception:
+            title_safe = ""
+            try:
+                tds = row.select("td")
+                title_safe = tds[1].get_text(strip=True) if len(tds) > 1 else "(无法获取标题)"
+            except Exception:
+                pass
+            logger.exception(
+                f"处理种子行失败 | bgm_id={bgm_id} name={info.get('mainname','?')} title={title_safe!r}"
+            )
             return False
 
     async def _check_single_bangumi_by_id(
@@ -546,8 +563,9 @@ class BangumiService:
                     row, bgm_id, info, qbittorrent_service, bot, radio_channel, file_channel
                 ):
                     break
-        except Exception as e:
-            logger.error(f"检查番剧 {bgm_id} 更新失败: {e}")
+        except Exception:
+            name = self.bangumis.get(bgm_id, {}).get("mainname", "?")
+            logger.exception(f"检查番剧更新异常 | bgm_id={bgm_id} name={name!r} mikan_id={self.bangumis.get(bgm_id,{}).get('mikanid','?')}")
 
     async def _fetch_mikan_updates(self, session: aiohttp.ClientSession, mikan_id: Any) -> str | None:
         url = f"https://mikanani.me/Home/Bangumi/{mikan_id}"
@@ -559,22 +577,26 @@ class BangumiService:
         try:
             async with session.get(url, headers=headers, timeout=timeout) as resp:
                 if resp.status != 200:
-                    logger.warning(f"无法访问 Mikan 页面 {mikan_id}，状态码: {resp.status}")
+                    logger.warning(
+                        f"Mikan 页面返回非 200 | mikan_id={mikan_id} status={resp.status} url={url}"
+                    )
                     return None
-                return await resp.text()
+                html = await resp.text()
+                logger.debug(f"Mikan 页面获取成功 | mikan_id={mikan_id} size={len(html)} bytes")
+                return html
         except asyncio.TimeoutError:
-            logger.error(f"请求超时：{url}")
+            logger.error(f"Mikan 请求超时（20s）| mikan_id={mikan_id} url={url}")
             return None
-        except Exception as e:
-            logger.error(f"请求失败：{url} - {e}")
+        except Exception:
+            logger.exception(f"Mikan 请求异常 | mikan_id={mikan_id} url={url}")
             return None
 
     async def _send_to_channels(self, bot, channel, text: str) -> None:
         try:
-            # 频道内容不依赖 Markdown，避免因为未转义字符导致发送失败。
             await bot.send_message(channel, text, disable_web_page_preview=True)
-        except Exception as e:
-            logger.error(f"发送到频道失败：{e}")
+            logger.debug(f"频道消息发送成功 | channel={channel} len={len(text)}")
+        except Exception:
+            logger.exception(f"发送到频道失败 | channel={channel} text_preview={text[:80]!r}")
 
     # ── 字幕组爬取 ────────────────────────────────────────────────────────────
 

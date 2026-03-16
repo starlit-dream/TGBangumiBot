@@ -17,11 +17,15 @@ def load_config() -> dict:
         if not os.path.exists(path):
             continue
         try:
-            # Some Windows editors write UTF-8 BOM; use utf-8-sig for robustness.
             with open(path, "r", encoding="utf-8-sig") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.critical(f"读取配置文件失败: {path} - {e}")
+                cfg = json.load(f)
+            logger.info(f"已加载配置文件 | path={path}")
+            return cfg
+        except json.JSONDecodeError as e:
+            logger.critical(f"配置文件 JSON 解析失败 | path={path} error={e}")
+            raise SystemExit(1)
+        except Exception:
+            logger.exception(f"读取配置文件失败 | path={path}")
             raise SystemExit(1)
     logger.critical("未找到配置文件：请创建 config.local.json 或 config.json")
     raise SystemExit(1)
@@ -44,11 +48,10 @@ bangumi_service = BangumiService(bgm_access_token=BGM_ACCESS_TOKEN)
 qbittorrent_service = None
 try:
     qbittorrent_service = QBittorrentService(QBITTORRENT_HOST, QBITTORRENT_USERNAME, QBITTORRENT_PASSWORD)
-    logger.info("QBittorrent 已连接")
-except Exception as e:
+except Exception:
     # 允许在没有 qBittorrent 的情况下运行（仅推送更新，不自动加种）。
     qbittorrent_service = None
-    logger.warning(f"QBittorrent 不可用，将跳过自动加种: {e}")
+    logger.exception(f"QBittorrent 初始化失败，将跳过自动加种 | host={QBITTORRENT_HOST}")
 
 # ==================== 初始化 Bot ====================
 try:
@@ -74,11 +77,14 @@ async def periodic_check():
     """周期性检查更新（asyncio 方式，避免 schedule 与事件循环混用导致不执行）"""
     while True:
         try:
+            logger.info(f"开始周期检查 | interval={CHECK_INTERVAL_SECONDS}s qbt={'连接' if qbittorrent_service else '未连接'}")
             await bangumi_service.check_all_updates(qbittorrent_service, bot, RADIO_CHANNEL, FILE_CHANNEL)
+            logger.info("周期检查完成")
         except asyncio.CancelledError:
+            logger.info("周期检查任务已取消")
             raise
-        except Exception as e:
-            logger.exception(f"检查更新异常: {e}")
+        except Exception:
+            logger.exception("周期检查异常，等待下次重试")
         await asyncio.sleep(CHECK_INTERVAL_SECONDS)
 
 async def main():
@@ -98,16 +104,20 @@ async def main():
                 f"检查间隔：{CHECK_INTERVAL_SECONDS} 秒\n"
                 f"qBittorrent：{qbt_status}"
             )
-        except Exception as e:
-            logger.warning(f"发送上线通知失败: {e}")
+        except Exception:
+            logger.exception("发送上线通知失败")
 
     # 启动 Bot 轮询
+    logger.info("开始轮询 Telegram 更新...")
     await dp.start_polling(bot, skip_updates=True)
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        logger.info("Bot 已停止")
+        logger.info("Bot 收到中断信号，正在停止...")
+    except Exception:
+        logger.exception("Bot 主循环异常退出")
     finally:
         bangumi_service.save_bangumis()
+        logger.info("Bot 已停止，数据已保存")

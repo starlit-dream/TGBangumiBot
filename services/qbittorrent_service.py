@@ -1,5 +1,8 @@
+import re as _re
+
 import requests
 from loguru import logger
+
 
 class QBittorrentService:
     """QBittorrent 服务封装"""
@@ -9,48 +12,96 @@ class QBittorrentService:
         self.username = username
         self.password = password
         self.session = requests.Session()
+        logger.info(f"正在连接 QBittorrent | host={self.host} user={self.username!r}")
         self._login()
 
-    def _login(self):
+    def _login(self) -> None:
         """登录 QBittorrent Web API"""
+        url = f"{self.host}/api/v2/auth/login"
         try:
             response = self.session.post(
-                f"{self.host}/api/v2/auth/login",
+                url,
                 data={"username": self.username, "password": self.password},
                 headers={"Referer": self.host},
                 timeout=10,
             )
-            # qBittorrent 在认证失败时也可能返回 200，但 body 为 "Fails."
-            if response.status_code != 200 or response.text.strip() != "Ok.":
-                logger.error(f"QBittorrent 登录失败: {response.status_code} {response.text!r}")
-                raise Exception("QBittorrent 登录失败")
-        except Exception as e:
-            logger.error(f"QBittorrent 登录异常: {e}")
+            if response.status_code != 200:
+                logger.error(
+                    f"QBittorrent 登录请求失败 | url={url} "
+                    f"status={response.status_code} body={response.text[:200]!r}"
+                )
+                raise Exception(f"QBittorrent 登录失败: HTTP {response.status_code}")
+            if response.text.strip() != "Ok.":
+                logger.error(
+                    f"QBittorrent 登录被拒绝（用户名/密码错误？）| url={url} "
+                    f"response={response.text.strip()!r}"
+                )
+                raise Exception("QBittorrent 登录失败: 认证被拒绝")
+            logger.info(f"QBittorrent 登录成功 | host={self.host}")
+        except Exception:
+            logger.exception(f"QBittorrent 登录异常 | url={url}")
             raise
 
-    def add_torrent(self, torrent_url: str, save_path: str | None = None):
+    def _ensure_login(self) -> bool:
+        """检查会话是否有效，失效则尝试重新登录。"""
+        try:
+            resp = self.session.get(
+                f"{self.host}/api/v2/app/version",
+                headers={"Referer": self.host},
+                timeout=5,
+            )
+            if resp.status_code == 200:
+                return True
+            logger.warning(
+                f"QBittorrent 会话已失效，尝试重新登录 | status={resp.status_code}"
+            )
+            self._login()
+            return True
+        except Exception:
+            logger.exception("QBittorrent 重新登录失败")
+            return False
+
+    def add_torrent(self, torrent_url: str, save_path: str | None = None) -> bool:
         """添加种子到 QBittorrent"""
+        _m = _re.search(r"btih:([0-9a-fA-F]{8})", torrent_url)
+        hash_prefix = _m.group(1).upper() if _m else "?"
+
+        if not self._ensure_login():
+            logger.error(f"添加种子失败：无法连接 QBittorrent | hash={hash_prefix}…")
+            return False
         try:
             data: dict[str, str] = {"urls": torrent_url}
             if save_path:
                 data["savepath"] = save_path
-
             response = self.session.post(
                 f"{self.host}/api/v2/torrents/add",
                 data=data,
                 headers={"Referer": self.host},
                 timeout=15,
             )
-            if response.status_code != 200 or response.text.strip() == "Fails.":
-                logger.error(f"添加种子失败: {response.status_code} {response.text!r}")
+            if response.status_code != 200:
+                logger.error(
+                    f"添加种子请求失败 | hash={hash_prefix}… "
+                    f"status={response.status_code} body={response.text[:200]!r}"
+                )
                 return False
+            if response.text.strip() == "Fails.":
+                logger.error(
+                    f"QBittorrent 拒绝添加种子 | hash={hash_prefix}… "
+                    f"response={response.text.strip()!r}"
+                )
+                return False
+            logger.info(f"种子已加入下载队列 | hash={hash_prefix}…")
             return True
-        except Exception as e:
-            logger.error(f"添加种子异常: {e}")
+        except Exception:
+            logger.exception(f"添加种子异常 | hash={hash_prefix}…")
             return False
 
-    def get_torrents(self):
+    def get_torrents(self) -> list:
         """获取当前所有种子信息"""
+        if not self._ensure_login():
+            logger.error("获取种子列表失败：无法连接 QBittorrent")
+            return []
         try:
             response = self.session.get(
                 f"{self.host}/api/v2/torrents/info",
@@ -58,9 +109,13 @@ class QBittorrentService:
                 timeout=15,
             )
             if response.status_code != 200:
-                logger.error(f"获取种子列表失败: {response.text}")
+                logger.error(
+                    f"获取种子列表失败 | status={response.status_code} body={response.text[:200]!r}"
+                )
                 return []
-            return response.json()
-        except Exception as e:
-            logger.error(f"获取种子列表异常: {e}")
+            data = response.json()
+            logger.debug(f"获取种子列表成功 | count={len(data)}")
+            return data
+        except Exception:
+            logger.exception("获取种子列表异常")
             return []

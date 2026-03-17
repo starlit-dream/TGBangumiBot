@@ -113,7 +113,7 @@ async def periodic_check():
     while True:
         try:
             logger.info(f"开始周期检查 | interval={CHECK_INTERVAL_SECONDS}s qbt={'连接' if qbittorrent_service else '未连接'}")
-            await bangumi_service.check_all_updates(qbittorrent_service, bot, RADIO_CHANNEL, FILE_CHANNEL)
+            await bangumi_service.check_all_updates(qbittorrent_service, pikpak_service, bot, RADIO_CHANNEL, FILE_CHANNEL)
             logger.info("周期检查完成")
         except asyncio.CancelledError:
             logger.info("周期检查任务已取消")

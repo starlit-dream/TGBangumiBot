@@ -11,15 +11,18 @@ PikPak 离线下载服务封装。
 import asyncio
 import json
 import os
-from typing import Optional
+from typing import Any, Optional
 from loguru import logger
 
 try:
-    from pikpakapi import PikPakApi
+    from pikpakapi import PikPakApi as _PikPakApi  # type: ignore[import]
     _PIKPAK_AVAILABLE = True
 except ImportError:
+    _PikPakApi = None  # type: ignore[assignment]
     _PIKPAK_AVAILABLE = False
-    PikPakApi = None  # type: ignore
+
+# alias used in runtime code
+PikPakApi = _PikPakApi
 
 
 TOKEN_FILE = "data/pikpak_token.json"
@@ -41,15 +44,15 @@ class PikPakService:
             raise RuntimeError("pikpakapi 未安装，请运行 pip install pikpakapi")
         self.username = username
         self.password = password
-        self._client: Optional[PikPakApi] = None
+        self._client: Any = None
         self._folder_id: str = ""  # 番剧下载专用文件夹 ID
 
-    async def _token_refresh_callback(self, client: PikPakApi):
+    async def _token_refresh_callback(self, client: Any):
         """Token 刷新后自动保存到文件。"""
         self._save_token(client)
         logger.debug("PikPak token 已刷新并保存")
 
-    def _save_token(self, client: PikPakApi):
+    def _save_token(self, client: Any):
         os.makedirs("data", exist_ok=True)
         try:
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
@@ -72,7 +75,7 @@ class PikPakService:
         encoded_token = self._load_token()
         try:
             if encoded_token:
-                self._client = PikPakApi(
+                self._client = PikPakApi(  # type: ignore[misc]
                     encoded_token=encoded_token,
                     token_refresh_callback=self._token_refresh_callback,
                 )
@@ -85,7 +88,7 @@ class PikPakService:
             logger.warning("PikPak token 失效，尝试账密重新登录")
 
         try:
-            self._client = PikPakApi(
+            self._client = PikPakApi(  # type: ignore[misc]
                 username=self.username,
                 password=self.password,
                 token_refresh_callback=self._token_refresh_callback,

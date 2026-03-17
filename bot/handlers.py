@@ -68,6 +68,10 @@ class Handlers:
         self.file_channel = file_channel
 
         # 注册 callback_query 处理器
+        # Mikan 搜索结果选择
+        dp.callback_query.register(self.cb_mikan_pick,       F.data.startswith("mikan_pick:"))
+        dp.callback_query.register(self.cb_mikan_manual,     F.data.startswith("mikan_manual:"))
+        dp.callback_query.register(self.cb_mikan_cancel,     F.data == "mikan_cancel")
         dp.callback_query.register(self.cb_edit_select_bangumi, F.data.startswith("edit_bgm:"))
         dp.callback_query.register(self.cb_edit_set_bool,       F.data.startswith("edit_bool:"))
         dp.callback_query.register(self.cb_edit_select_field,   F.data.startswith("edit_field:"))
@@ -173,57 +177,201 @@ class Handlers:
         logger.info(f"Bangumi 信息获取成功 | bgm_id={bgm_id} name={name!r} episodes={episodes}")
 
         await state.update_data(bgm_id=bgm_id, mainname=name, ep=episodes, bgm_data=bangumi_data)
-        await message.answer(
+        # 自动搜索 Mikan
+        wait_msg = await message.answer(
             f"已找到：{name}\n"
             f"集数：{episodes or '未知'}\n"
-            f"简介：{summary[:300]}\n\n"
-            "请输入该番剧在 Mikanani.me 的页面 ID（数字），例如：12345"
+            f"简介：{summary[:200]}\n\n"
+            "正在自动搜索 Mikan 页面..."
         )
-        await state.set_state(Bangumi.waiting_for_mikan_id)
+        await self._search_and_show_mikan(wait_msg, name, str(bgm_id), state, edit=True)
 
     async def receive_mikan_id(self, message: types.Message, state: FSMContext):
+        """兜底：手动输入 Mikan ID（waiting_for_mikan_id 触发，保留兼容性）。"""
         text = (message.text or "").strip()
         if not text.isdigit() or int(text) <= 0:
             await message.answer("错误：请输入有效的正整数 Mikan ID。")
             return
-
-        mikan_id = int(text)
         data = await state.get_data()
         bgm_id = data.get("bgm_id")
         if not bgm_id:
             await message.answer("状态丢失：请重新使用 /add 开始。")
             await state.clear()
             return
+        await self._do_subscribe(message, state, int(bgm_id), int(text), data)
 
-        uid = message.from_user.id if message.from_user else "?"
-        logger.info(f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} name={data.get('mainname')!r} user={uid}")
+    async def receive_mikan_id_manual(self, message: types.Message, state: FSMContext):
+        """手动输入 Mikan ID 兜底（waiting_for_mikan_id_manual state）。"""
+        text = (message.text or "").strip()
+        if text == "/cancel":
+            await message.answer("已取消。")
+            await state.clear()
+            return
+        if not text.isdigit() or int(text) <= 0:
+            await message.answer("请输入有效的正整数 Mikan ID，或发送 /cancel 取消：")
+            return
+        data = await state.get_data()
+        bgm_id = data.get("bgm_id")
+        if not bgm_id:
+            await message.answer("状态丢失：请重新使用 /add 或 /search。")
+            await state.clear()
+            return
+        await self._do_subscribe(message, state, int(bgm_id), int(text), data)
+
+    async def _do_subscribe(
+        self, target, state: FSMContext, bgm_id: int, mikan_id: int, data: dict, bot=None
+    ):
+        """统一执行订阅动作（add_bangumi + 推送）。"""
+        uid = "?"
+        if hasattr(target, "from_user") and target.from_user:
+            uid = target.from_user.id
+        # 从 bgm_data 提取并过滤 tags
+        bgm_data = data.get("bgm_data") or {}
+        raw_tags = bgm_data.get("tags") or []
+        bgm_tags = self.bangumi_service._filter_bgm_tags(raw_tags, top_n=8, min_count=50)
+        logger.info(f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} name={data.get('mainname')!r} tags={bgm_tags} user={uid}")
         self.bangumi_service.add_bangumi(
             bgm_id=bgm_id,
             mikan_id=mikan_id,
             mainname=data.get("mainname"),
             ep=data.get("ep"),
+            bgm_tags=bgm_tags,
         )
-        await message.answer(
+        reply_text = (
             f"订阅成功。\n"
             f"Bangumi ID: {bgm_id}\n"
             f"Mikan ID: {mikan_id}\n"
-            "正在发送合集频道主图并检查最新更新..."
+            + (f"标签：{' '.join(bgm_tags)}\n" if bgm_tags else "")
+            + "正在发送合集频道主图并检查最新更新..."
         )
+        if hasattr(target, "answer"):
+            await target.answer(reply_text)
+        elif hasattr(target, "edit_text"):
+            try:
+                await target.edit_text(reply_text)
+            except Exception:
+                pass
         await state.clear()
 
-        if self.radio_channel and self.file_channel:
-            bgm_data = data.get("bgm_data") or {}
-            # 立即发合集频道主图（第一条）
-            asyncio.create_task(
-                self._init_radio_channel(message.bot, str(bgm_id), bgm_data)
-            )
-            # 检查最新更新
+        _bot = bot or getattr(target, "bot", None)
+        if _bot and self.radio_channel and self.file_channel:
+            asyncio.create_task(self._init_radio_channel(_bot, str(bgm_id), bgm_data))
             asyncio.create_task(
                 self.bangumi_service._check_single_bangumi_by_id(
-                    str(bgm_id), self.qbittorrent_service,
-                    message.bot, self.radio_channel, self.file_channel
+                    str(bgm_id), self.qbittorrent_service, self.pikpak_service,
+                    _bot, self.radio_channel, self.file_channel
                 )
             )
+
+    async def _search_and_show_mikan(
+        self, target, name: str, bgm_id: str, state: FSMContext, edit: bool = False
+    ):
+        """用番名/J名多关键字搜 Mikan，展示候选列表按钮。
+
+        - 先用中文名搜索
+        - 再用日文名（bgm 原名）搜索
+        - 合并去重，最多取 8 个
+        这样像「恋人不行」这种场景，TV 本篇和剧场版都能一起列出来。
+        """
+        data = await state.get_data()
+        bgm_data = data.get("bgm_data") or {}
+        jp_name = bgm_data.get("name") or ""
+
+        # 额外 keyword：仅使用 infobox "别名" 中的英文/罗马音别名
+        alias_keywords: list[str] = []
+        for alias in bgm_data.get("aliases") or []:
+            alias = str(alias or "").strip()
+            if not alias:
+                continue
+            # 别名字段里会有 "watanare" / "murimuri" 这样的简写
+            if re.search(r"[A-Za-z]", alias):
+                alias_keywords.append(alias)
+
+        # 组合多种 keyword（去重保序）：中文名 + 日文名 + 英文/罗马音别名
+        keywords: list[str] = []
+        for kw in [name, jp_name, *alias_keywords]:
+            kw = (kw or "").strip()
+            if not kw or kw in keywords:
+                continue
+            keywords.append(kw)
+
+        seen: set[int] = set()
+        results: list[dict] = []
+        for kw in keywords:
+            more = await self.bangumi_service.search_mikan(kw, limit=8)
+            for r in more:
+                mid = int(r.get("mikan_id") or 0)
+                if not mid or mid in seen:
+                    continue
+                seen.add(mid)
+                results.append(r)
+            if len(results) >= 8:
+                break
+
+        builder = InlineKeyboardBuilder()
+        text_lines = [f"请选择《{name}》对应的 Mikan 页面："]
+        if results:
+            for r in results:
+                mid = r["mikan_id"]
+                title = r["title"] or f"ID:{mid}"
+                builder.button(
+                    text=f"{title[:30]}（{mid}）",
+                    callback_data=f"mikan_pick:{bgm_id}:{mid}"
+                )
+        else:
+            text_lines.append("（未找到自动匹配结果）")
+        builder.button(text="手动输入 Mikan ID", callback_data=f"mikan_manual:{bgm_id}")
+        builder.button(text="取消",             callback_data="mikan_cancel")
+        builder.adjust(1)
+        text = "\n".join(text_lines)
+        if edit and hasattr(target, "edit_text"):
+            await target.edit_text(text, reply_markup=builder.as_markup())
+        else:
+            await target.answer(text, reply_markup=builder.as_markup())
+
+    async def cb_mikan_pick(self, cb: types.CallbackQuery, state: FSMContext):
+        """用户点选 Mikan 搜索结果，直接订阅。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":")
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        try:
+            bgm_id   = int(parts[1])
+            mikan_id = int(parts[2])
+        except ValueError:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        await cb.answer()
+        data = await state.get_data()
+        msg = _cb_message(cb)
+        await self._do_subscribe(msg, state, bgm_id, mikan_id, data, bot=cb.bot)
+
+    async def cb_mikan_manual(self, cb: types.CallbackQuery, state: FSMContext):
+        """用户点击手动输入 Mikan ID 按钮。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        bgm_id_str = (cb.data or "").split(":", 1)[1] if ":" in (cb.data or "") else ""
+        await state.update_data(bgm_id=bgm_id_str)
+        await state.set_state(Bangumi.waiting_for_mikan_id_manual)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(
+                "请直接输入 Mikan ID（数字），或发送 /cancel 取消：",
+                reply_markup=None
+            )
+        await cb.answer()
+
+    async def cb_mikan_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        """取消 Mikan 搜索/选择。"""
+        await state.clear()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已取消订阅。", reply_markup=None)
+        await cb.answer()
 
     async def _init_radio_channel(self, bot, bgm_id: str, bgm_data: dict):
         """添加番剧后立即发合集频道第一条主图消息。"""
@@ -486,7 +634,7 @@ class Handlers:
         logger.info(f"手动触发全量检查 | user={uid}")
         try:
             await self.bangumi_service.check_all_updates(
-                self.qbittorrent_service, message.bot,
+                self.qbittorrent_service, self.pikpak_service, message.bot,
                 self.radio_channel, self.file_channel
             )
             await message.answer("检查完成。")
@@ -638,6 +786,7 @@ class Handlers:
             bgm_id=bgm_id,
             episode=ep,
             qbittorrent_service=self.qbittorrent_service,
+            pikpak_service=self.pikpak_service,
             bot=cb.bot,
             radio_channel=self.radio_channel,
             file_channel=self.file_channel,
@@ -1176,15 +1325,15 @@ class Handlers:
         episodes = bangumi_data.get("episodes") or 0
         raw_summary = bangumi_data.get("summary") or "无"
         summary = _format_summary(raw_summary)
-        await state.update_data(bgm_id=int(bgm_id), mainname=name, ep=episodes, bgm_data=bangumi_data)
-        await state.set_state(Bangumi.waiting_for_mikan_id)
         if msg:
             await msg.edit_text(
                 f"已选择：{name}\n"
                 f"集数：{episodes or '未知'}\n"
                 f"简介：{summary[:200]}\n\n"
-                "请输入该番剧在 Mikanani.me 的页面 ID（数字）："
+                "正在自动搜索 Mikan 页面..."
             )
+        await state.update_data(bgm_id=int(bgm_id), mainname=name, ep=episodes, bgm_data=bangumi_data)
+        await self._search_and_show_mikan(msg, name, bgm_id, state, edit=True)
 
     async def cb_search_page(self, cb: types.CallbackQuery):
         parts = (cb.data or "").split(":", 2)

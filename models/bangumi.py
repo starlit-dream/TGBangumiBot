@@ -15,6 +15,8 @@ class Bangumi(StatesGroup):
     waiting_for_sub_input = State()
     # /search
     waiting_for_search_keyword = State()
+    # Mikan 手动输入兜底
+    waiting_for_mikan_id_manual = State()
 
 # 番剧数据结构
 default_bangumi_data = {

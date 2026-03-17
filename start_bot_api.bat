@@ -23,10 +23,13 @@ if "%API_ID%"=="" (
 echo API_ID=%API_ID%
 echo 正在启动...
 
+mkdir D:\telegram-bot-api\data 2>nul
+mkdir D:\telegram-bot-api\temp 2>nul
 D:\telegram-bot-api\install\bin\telegram-bot-api.exe ^
     --api-id=%API_ID% ^
     --api-hash=%API_HASH% ^
     --local ^
     --http-port=8082 ^
     --dir=D:\telegram-bot-api\data ^
-    --temp-dir=D:\telegram-bot-api\temp
+    --temp-dir=D:\telegram-bot-api\temp ^
+    --log=D:\TGBangumiBot\logs\bot-api.log

@@ -16,11 +16,13 @@
         "extinf": [],
         "ep": 5,
         "epid": [],
-        "nowep": 0,
+        "nowep": 1,
         "active": true,
-        "last_sent_hash": "",
+        "last_sent_hash": "3A6A20D7092443386564D0AFF38D6B9B6E01A135",
         "added_at": "2026-03-16 19:19",
-        "sent_hashes": []
+        "sent_hashes": [
+            "3A6A20D7092443386564D0AFF38D6B9B6E01A135"
+        ]
     },
     "243981": {
         "bgmid": "243981",
@@ -39,10 +41,25 @@
         "extinf": [],
         "ep": 13,
         "epid": [],
-        "nowep": 0,
+        "nowep": 14,
         "active": true,
-        "last_sent_hash": "",
+        "last_sent_hash": "BC0EA1E5FE5E4200A5F559BDC3B257076B0F095F",
         "added_at": "2026-03-16 22:06",
-        "sent_hashes": []
+        "sent_hashes": [
+            "3608CB1598FBC89EFFD9549C8C383A9FB0C205ED",
+            "B50AC2693C827D73E7B802C9649EA6C8B77D6C4A",
+            "26530E4556804CEC1D1D0BA04421D45EEA4310C8",
+            "D38BC65C13417B0261921EC671DA8E3CD715746A",
+            "C201CD091A768F25F71AB39702382AA7C00C9B38",
+            "17DE0BDCBE73B2AACC92E2ECBA6D271EF85E3F89",
+            "59C5F8331F384DAF322DE010EC6E7C63D4F174B0",
+            "8BE6419639DEAE3D1962CA58629023D16CBCFD49",
+            "C7639E62ECC09C8275B4E32AE9B90A84C3C11119",
+            "79CA5D5242EFA0FB71B990CD4C86A103DCB8608B",
+            "368CEB197C6D2378A926482C39D196D3DB648F30",
+            "F60B35AC93EAC67C9E6411B08C4D24B0CAEB4441",
+            "5A80F92FC939BF72DC93C2F3789804A70387327A",
+            "BC0EA1E5FE5E4200A5F559BDC3B257076B0F095F"
+        ]
     }
 }

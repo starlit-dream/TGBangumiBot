@@ -97,6 +97,64 @@ class QBittorrentService:
             logger.exception(f"添加种子异常 | hash={hash_prefix}…")
             return False
 
+    def get_torrent_info(self, torrent_hash: str) -> dict | None:
+        """获取单个种子的详细信息（含状态、保存路径）。"""
+        if not self._ensure_login():
+            return None
+        try:
+            response = self.session.get(
+                f"{self.host}/api/v2/torrents/info",
+                params={"hashes": torrent_hash.lower()},
+                headers={"Referer": self.host},
+                timeout=10,
+            )
+            if response.status_code != 200:
+                return None
+            data = response.json()
+            return data[0] if data else None
+        except Exception:
+            logger.exception(f"获取种子信息异常 | hash={torrent_hash[:8]}…")
+            return None
+
+    def get_torrent_files(self, torrent_hash: str) -> list[dict]:
+        """获取种子内文件列表，含每个文件的相对路径。"""
+        if not self._ensure_login():
+            return []
+        try:
+            response = self.session.get(
+                f"{self.host}/api/v2/torrents/files",
+                params={"hash": torrent_hash.lower()},
+                headers={"Referer": self.host},
+                timeout=10,
+            )
+            if response.status_code != 200:
+                logger.error(f"获取种子文件列表失败 | hash={torrent_hash[:8]}… status={response.status_code}")
+                return []
+            return response.json()
+        except Exception:
+            logger.exception(f"获取种子文件列表异常 | hash={torrent_hash[:8]}…")
+            return []
+
+    def delete_torrent(self, torrent_hash: str, delete_files: bool = True) -> bool:
+        """从 qBittorrent 删除种子（可选同时删除本地文件）。"""
+        if not self._ensure_login():
+            return False
+        try:
+            response = self.session.post(
+                f"{self.host}/api/v2/torrents/delete",
+                data={"hashes": torrent_hash.lower(), "deleteFiles": str(delete_files).lower()},
+                headers={"Referer": self.host},
+                timeout=10,
+            )
+            if response.status_code != 200:
+                logger.error(f"删除种子失败 | hash={torrent_hash[:8]}… status={response.status_code}")
+                return False
+            logger.info(f"种子已删除 | hash={torrent_hash[:8]}… delete_files={delete_files}")
+            return True
+        except Exception:
+            logger.exception(f"删除种子异常 | hash={torrent_hash[:8]}…")
+            return False
+
     def get_torrents(self) -> list:
         """获取当前所有种子信息"""
         if not self._ensure_login():

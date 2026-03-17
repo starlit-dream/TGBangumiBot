@@ -27,7 +27,13 @@ default_bangumi_data = {
     "ep": 0,
     "epid": [],
     "nowep": 0,
-    "active": True
+    "active": True,
+    # 频道消息记录
+    "radio_msg1_id": 0,       # 合集频道第一条消息 ID（封面+信息）
+    "radio_msg2_id": 0,       # 合集频道第二条消息 ID（集数列表）
+    "ep_message_ids": {},     # {"1": file_channel_message_id, ...}
+    "episodes_cache": [],     # bgm API 返回的集数列表缓存
+    "episodes_cache_at": "",  # 缓存时间戳
 }
 
 # 可编辑字段定义：字段名 -> (说明, 类型, 示例)

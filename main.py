@@ -41,9 +41,19 @@ ADMIN_ID = int(config.get("admin_id") or 0)
 QBITTORRENT_HOST = config["qbt_host"]
 QBITTORRENT_USERNAME = config["qbt_username"]
 QBITTORRENT_PASSWORD = config["qbt_password"]
+DOWNLOAD_PATH = config.get("download_path", "downloads/cache")
+UPLOAD_TIMEOUT = int(config.get("upload_timeout_seconds", 300))
+QBT_POLL_INTERVAL = int(config.get("qbt_poll_interval_seconds", 30))
+QBT_POLL_TIMEOUT = int(config.get("qbt_poll_timeout_seconds", 7200))
 
 # ==================== 初始化服务 ====================
-bangumi_service = BangumiService(bgm_access_token=BGM_ACCESS_TOKEN)
+bangumi_service = BangumiService(
+    bgm_access_token=BGM_ACCESS_TOKEN,
+    download_path=DOWNLOAD_PATH,
+    upload_timeout=UPLOAD_TIMEOUT,
+    qbt_poll_interval=QBT_POLL_INTERVAL,
+    qbt_poll_timeout=QBT_POLL_TIMEOUT,
+)
 
 qbittorrent_service = None
 try:

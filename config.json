@@ -11,5 +11,8 @@
     "download_path": "downloads/cache",
     "upload_timeout_seconds": 300,
     "qbt_poll_interval_seconds": 30,
-    "qbt_poll_timeout_seconds": 7200
+    "qbt_poll_timeout_seconds": 7200,
+    "bot_api_server": "",
+    "tg_api_id": "",
+    "tg_api_hash": ""
 }

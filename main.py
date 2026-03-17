@@ -45,6 +45,7 @@ DOWNLOAD_PATH = config.get("download_path", "downloads/cache")
 UPLOAD_TIMEOUT = int(config.get("upload_timeout_seconds", 300))
 QBT_POLL_INTERVAL = int(config.get("qbt_poll_interval_seconds", 30))
 QBT_POLL_TIMEOUT = int(config.get("qbt_poll_timeout_seconds", 7200))
+BOT_API_SERVER = (config.get("bot_api_server") or "").strip()
 
 # ==================== 初始化服务 ====================
 bangumi_service = BangumiService(
@@ -65,7 +66,17 @@ except Exception:
 
 # ==================== 初始化 Bot ====================
 try:
-    bot = Bot(token=BOT_TOKEN)
+    if BOT_API_SERVER:
+        from aiogram.client.session.aiohttp import AiohttpSession
+        from aiogram.client.telegram import TelegramAPIServer
+        session = AiohttpSession(
+            api=TelegramAPIServer.from_base(BOT_API_SERVER, is_local=True)
+        )
+        bot = Bot(token=BOT_TOKEN, session=session)
+        logger.info(f"使用本地 Bot API Server | url={BOT_API_SERVER}")
+    else:
+        bot = Bot(token=BOT_TOKEN)
+        logger.info("使用官方 Telegram Bot API")
 except TokenValidationError:
     logger.critical("bot_token 无效：请在 config.local.json 里填写真实的 Telegram Bot Token。")
     raise SystemExit(1)

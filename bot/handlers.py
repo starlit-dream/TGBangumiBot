@@ -3,6 +3,7 @@ import re
 from aiogram import types, F
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from loguru import logger
 
 try:
     import pangu as _pangu_mod
@@ -103,6 +104,8 @@ class Handlers:
     # ── /start ────────────────────────────────────────────────────────────────
 
     async def cmd_start(self, message: types.Message):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/start | user={uid}")
         await message.answer(
             "Bangumi 自动追番 Bot 已启动。\n\n"
             "可用命令：\n"
@@ -125,30 +128,39 @@ class Handlers:
     # ── /add ──────────────────────────────────────────────────────────────────
 
     async def cmd_add(self, message: types.Message, state: FSMContext):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/add | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/add 权限不足 | user={uid}")
             return
         await message.answer("请输入 Bangumi 条目 ID（数字），例如：524707")
         await state.set_state(Bangumi.waiting_for_bangumi_id)
 
     async def receive_bangumi_id(self, message: types.Message, state: FSMContext):
         text = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
+        logger.debug(f"收到 Bangumi ID 输入 | user={uid} text={text!r}")
         if not text.isdigit() or int(text) <= 0:
             await message.answer("错误：请输入有效的正整数 Bangumi ID。")
+            logger.warning(f"无效 Bangumi ID 输入 | user={uid} text={text!r}")
             return
 
         bgm_id = int(text)
+        logger.info(f"查询 Bangumi 信息 | bgm_id={bgm_id} user={uid}")
         bangumi_data = await self.bangumi_service.get_bangumi_info(bgm_id)
         if not bangumi_data:
             await message.answer(f"未找到 ID 为 {bgm_id} 的番剧信息，请检查 ID 是否正确。")
+            logger.warning(f"Bangumi ID 未找到 | bgm_id={bgm_id} user={uid}")
             return
 
         name = bangumi_data.get("name_cn") or bangumi_data.get("name") or f"番剧{bgm_id}"
         episodes = bangumi_data.get("episodes") or 0
         raw_summary = bangumi_data.get("summary") or "无"
         summary = _format_summary(raw_summary)
+        logger.info(f"Bangumi 信息获取成功 | bgm_id={bgm_id} name={name!r} episodes={episodes}")
 
-        await state.update_data(bgm_id=bgm_id, mainname=name, ep=episodes)
+        await state.update_data(bgm_id=bgm_id, mainname=name, ep=episodes, bgm_data=bangumi_data)
         await message.answer(
             f"已找到：{name}\n"
             f"集数：{episodes or '未知'}\n"
@@ -171,6 +183,8 @@ class Handlers:
             await state.clear()
             return
 
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} name={data.get('mainname')!r} user={uid}")
         self.bangumi_service.add_bangumi(
             bgm_id=bgm_id,
             mikan_id=mikan_id,
@@ -181,11 +195,17 @@ class Handlers:
             f"订阅成功。\n"
             f"Bangumi ID: {bgm_id}\n"
             f"Mikan ID: {mikan_id}\n"
-            "正在检查最新更新..."
+            "正在发送合集频道主图并检查最新更新..."
         )
         await state.clear()
 
         if self.radio_channel and self.file_channel:
+            bgm_data = data.get("bgm_data") or {}
+            # 立即发合集频道主图（第一条）
+            asyncio.create_task(
+                self._init_radio_channel(message.bot, str(bgm_id), bgm_data)
+            )
+            # 检查最新更新
             asyncio.create_task(
                 self.bangumi_service._check_single_bangumi_by_id(
                     str(bgm_id), self.qbittorrent_service,
@@ -193,9 +213,31 @@ class Handlers:
                 )
             )
 
+    async def _init_radio_channel(self, bot, bgm_id: str, bgm_data: dict):
+        """添加番剧后立即发合集频道第一条主图消息。"""
+        if not self.radio_channel:
+            return
+        try:
+            entry = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+            # 若 bgm_data 为空则重新获取
+            if not bgm_data:
+                logger.info(f"重新获取 Bangumi 信息 | bgm_id={bgm_id}")
+                bgm_data = await self.bangumi_service.get_bangumi_info(bgm_id) or {}
+            # 获取剧集缓存
+            episodes = await self.bangumi_service.fetch_episodes(bgm_id)
+            logger.info(f"初始化合集频道主图 | bgm_id={bgm_id} name={entry.get('mainname')!r} episodes={len(episodes)}")
+            await self.bangumi_service._push_radio_channel(
+                bot, self.radio_channel, bgm_id, bgm_data, entry, episodes
+            )
+            logger.info(f"合集频道主图发送完成 | bgm_id={bgm_id}")
+        except Exception:
+            logger.exception(f"初始化合集频道主图失败 | bgm_id={bgm_id}")
+
     # ── /list ─────────────────────────────────────────────────────────────────
 
     async def cmd_list(self, message: types.Message):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/list | user={uid}")
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
             await message.answer("当前没有订阅。")
@@ -221,8 +263,11 @@ class Handlers:
     # ── /edit ─────────────────────────────────────────────────────────────────
 
     async def cmd_edit(self, message: types.Message, state: FSMContext):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/edit | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/edit 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
@@ -238,18 +283,22 @@ class Handlers:
         await message.answer("请选择要修改的番剧：", reply_markup=builder.as_markup())
 
     async def cb_edit_select_bangumi(self, cb: types.CallbackQuery, state: FSMContext):
+        uid = cb.from_user.id if cb.from_user else "?"
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
+            logger.warning(f"edit_select_bangumi 权限不足 | user={uid}")
             return
         if not cb.data:
             await cb.answer()
             return
 
         bgm_id = cb.data.split(":", 1)[1]
+        logger.debug(f"选择编辑番剧 | bgm_id={bgm_id} user={uid}")
         bangumis = self.bangumi_service.get_all_bangumis()
         info = bangumis.get(bgm_id)
         if not info:
             await cb.answer("番剧不存在。", show_alert=True)
+            logger.warning(f"编辑番剧不存在 | bgm_id={bgm_id} user={uid}")
             return
 
         await state.update_data(edit_bgm_id=bgm_id)
@@ -358,8 +407,10 @@ class Handlers:
 
     async def receive_edit_value(self, message: types.Message, state: FSMContext):
         raw = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
         if raw == "/cancel":
             await message.answer("已取消修改。")
+            logger.info(f"编辑取消 | user={uid}")
             await state.clear()
             return
 
@@ -375,8 +426,10 @@ class Handlers:
             value = _parse_field_value(field, raw)
         except ValueError as e:
             await message.answer(f"输入格式错误：{e}，请重新输入。")
+            logger.warning(f"编辑输入格式错误 | bgm_id={bgm_id} field={field} raw={raw!r} error={e}")
             return
 
+        logger.info(f"更新番剧字段 | bgm_id={bgm_id} field={field} value={value!r} user={uid}")
         ok = self.bangumi_service.update_bangumi(bgm_id, field, value)
         if ok:
             bangumis = self.bangumi_service.get_all_bangumis()
@@ -384,15 +437,20 @@ class Handlers:
             desc = EDITABLE_FIELDS.get(field, (field, "", ""))[0]
             display = ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
             await message.answer(f"已更新《{name}》\n{desc} = {display}")
+            logger.info(f"字段更新成功 | bgm_id={bgm_id} name={name!r} field={field} value={value!r}")
         else:
             await message.answer("更新失败，请重试。")
+            logger.error(f"字段更新失败 | bgm_id={bgm_id} field={field} value={value!r}")
         await state.clear()
 
     # ── /remove ───────────────────────────────────────────────────────────────
 
     async def cmd_remove(self, message: types.Message, state: FSMContext):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/remove | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/remove 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
@@ -405,43 +463,58 @@ class Handlers:
 
     async def handle_remove_id(self, message: types.Message, state: FSMContext):
         text = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
         if not text.isdigit() or int(text) <= 0:
             await message.answer("错误：请输入有效的正整数 Bangumi ID。")
+            logger.warning(f"无效删除 ID | user={uid} text={text!r}")
             return
 
         bgm_id = str(int(text))
+        logger.info(f"删除番剧订阅 | bgm_id={bgm_id} user={uid}")
         name = self.bangumi_service.remove_bangumi(bgm_id)
         if not name:
             await message.answer(f"未找到订阅 BGID: {bgm_id}")
+            logger.warning(f"删除失败：未找到 | bgm_id={bgm_id} user={uid}")
         else:
             await message.answer(f"已删除订阅：《{name}》")
+            logger.info(f"删除成功 | bgm_id={bgm_id} name={name!r} user={uid}")
         await state.clear()
 
     # ── /check ────────────────────────────────────────────────────────────────
 
     async def cmd_check(self, message: types.Message):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/check | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/check 权限不足 | user={uid}")
             return
         if not self.radio_channel or not self.file_channel:
             await message.answer("频道未配置，无法检查更新。")
+            logger.warning(f"/check 频道未配置 | radio={self.radio_channel} file={self.file_channel}")
             return
         await message.answer("开始检查所有番剧更新...")
+        logger.info(f"手动触发全量检查 | user={uid}")
         try:
             await self.bangumi_service.check_all_updates(
                 self.qbittorrent_service, message.bot,
                 self.radio_channel, self.file_channel
             )
             await message.answer("检查完成。")
-        except Exception as e:
-            await message.answer(f"检查出错：{e}")
+            logger.info(f"手动全量检查完成 | user={uid}")
+        except Exception:
+            logger.exception(f"手动全量检查异常 | user={uid}")
+            await message.answer("检查出错，详情请查看日志。")
 
     # ── /force_dl 强制下载指定集 ───────────────────────────────────────────────
 
     async def cmd_force_dl(self, message: types.Message, state: FSMContext):
         """选择番剧 → 输入集数 → 可选择字幕组 → 下载。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/force_dl | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/force_dl 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
@@ -479,12 +552,15 @@ class Handlers:
 
     async def receive_force_dl_ep(self, message: types.Message, state: FSMContext):
         text = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
         if text == "/cancel":
             await message.answer("已取消。")
+            logger.info(f"force_dl 取消 | user={uid}")
             await state.clear()
             return
         if not text.isdigit() or int(text) <= 0:
             await message.answer("请输入有效的正整数集数：")
+            logger.warning(f"force_dl 无效集数输入 | user={uid} text={text!r}")
             return
 
         ep = int(text)
@@ -496,12 +572,12 @@ class Handlers:
             return
 
         await state.update_data(fdl_ep=ep)
-        await state.clear()  # 暂时清空 FSM，后续通过 callback 继续
+        await state.clear()
 
-        # 爬取字幕组列表
         info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
         mikan_id = info.get("mikanid") or info.get("mikan_id")
         name = info.get("mainname", bgm_id)
+        logger.info(f"force_dl 爬取字幕组 | bgm_id={bgm_id} name={name!r} ep={ep} mikan_id={mikan_id} user={uid}")
 
         wait_msg = await message.answer("正在爬取字幕组列表，请稍候...")
         subgroups = await self.bangumi_service.fetch_mikan_subgroups(mikan_id)
@@ -560,6 +636,10 @@ class Handlers:
         await self._do_force_download(cb, bgm_id, int(ep_str), "")
 
     async def _do_force_download(self, cb: types.CallbackQuery, bgm_id: str, ep: int, subgroup_id: str):
+        uid = cb.from_user.id if cb.from_user else "?"
+        info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+        name = info.get("mainname", bgm_id)
+        logger.info(f"强制下载开始 | bgm_id={bgm_id} name={name!r} ep={ep} subgroup={subgroup_id!r} user={uid}")
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text("正在搜索种子，请稍候...", reply_markup=None)
@@ -574,9 +654,11 @@ class Handlers:
             file_channel=self.file_channel,
             subgroup_id=subgroup_id,
         )
-        info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
-        name = info.get("mainname", bgm_id)
         prefix = f"《{name}》第 {ep} 集\n"
+        if ok:
+            logger.info(f"强制下载成功 | bgm_id={bgm_id} name={name!r} ep={ep}")
+        else:
+            logger.warning(f"强制下载失败 | bgm_id={bgm_id} name={name!r} ep={ep} reason={result_msg[:100]!r}")
         if msg:
             await msg.edit_text(prefix + ("✅ " if ok else "❌ ") + result_msg)
 
@@ -591,8 +673,11 @@ class Handlers:
 
     async def cmd_set_sub(self, message: types.Message, state: FSMContext):
         """选择番剧 → 爬取字幕组列表 → 按钮选择或手动输入。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/set_sub | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/set_sub 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
@@ -645,23 +730,26 @@ class Handlers:
 
     async def cb_setsub_pick(self, cb: types.CallbackQuery, state: FSMContext):
         """直接选择爬取到的字幕组名称。"""
+        uid = cb.from_user.id if cb.from_user else "?"
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
             return
-        # setsub_pick:{bgm_id}:{sub_name}  — sub_name 可能含冒号，用 maxsplit=2
         parts = (cb.data or "").split(":", 2)
         if len(parts) < 3:
             await cb.answer("数据错误。", show_alert=True)
             return
         bgm_id, sub_name = parts[1], parts[2]
+        logger.info(f"设置字幕组 | bgm_id={bgm_id} sub={sub_name!r} user={uid}")
         ok = self.bangumi_service.update_bangumi(bgm_id, "sub", sub_name)
         name = self.bangumi_service.get_all_bangumis().get(bgm_id, {}).get("mainname", bgm_id)
         msg = _cb_message(cb)
         if msg:
             if ok:
                 await msg.edit_text(f"已将《{name}》的字幕组设为：{sub_name}")
+                logger.info(f"字幕组设置成功 | bgm_id={bgm_id} name={name!r} sub={sub_name!r}")
             else:
                 await msg.edit_text("更新失败。")
+                logger.error(f"字幕组设置失败 | bgm_id={bgm_id} sub={sub_name!r}")
         await cb.answer()
 
     async def cb_setsub_manual(self, cb: types.CallbackQuery, state: FSMContext):
@@ -715,8 +803,11 @@ class Handlers:
 
     async def cmd_status(self, message: types.Message):
         """查询 qBittorrent 当前下载队列。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/status | user={uid} qbt={'连接' if self.qbittorrent_service else '未连接'}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/status 权限不足 | user={uid}")
             return
         await self._send_qbt_status(message, reply=True)
 
@@ -727,8 +818,10 @@ class Handlers:
         else:
             try:
                 torrents = self.qbittorrent_service.get_torrents()
-            except Exception as e:
-                text = f"获取下载列表失败：{e}"
+                logger.debug(f"qBittorrent 状态查询 | count={len(torrents) if torrents else 0}")
+            except Exception:
+                logger.exception("qBittorrent 状态查询异常")
+                text = "获取下载列表失败，详情请查看日志。"
                 torrents = None
 
             if torrents is None:
@@ -773,8 +866,11 @@ class Handlers:
 
     async def cmd_reset_progress(self, message: types.Message):
         """选择番剧后一键清空 last_sent_hash / sent_hashes。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/reset_progress | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/reset_progress 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
@@ -794,8 +890,11 @@ class Handlers:
 
     async def cmd_manage(self, message: types.Message):
         """展示所有番剧的启用状态，可直接切换。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/manage | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/manage 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         if not bangumis:
@@ -828,8 +927,11 @@ class Handlers:
 
     async def cmd_stats(self, message: types.Message):
         """显示订阅统计与 qBittorrent 状态汇总。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/stats | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/stats 权限不足 | user={uid}")
             return
         bangumis = self.bangumi_service.get_all_bangumis()
         active_count = sum(1 for v in bangumis.values() if v.get("active", True))
@@ -862,27 +964,36 @@ class Handlers:
 
     async def cmd_backup(self, message: types.Message):
         """将 bangumis.json 作为文件发送给管理员。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/backup | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/backup 权限不足 | user={uid}")
             return
         import os
         path = self.bangumi_service.bangumis_file
         if not os.path.exists(path):
             await message.answer("数据文件不存在。")
+            logger.warning(f"/backup 数据文件不存在 | path={path}")
             return
         try:
             from aiogram.types import FSInputFile
             doc = FSInputFile(path, filename="bangumis_backup.json")
             await message.answer_document(doc, caption="bangumis.json 备份")
-        except Exception as e:
-            await message.answer(f"备份失败：{e}")
+            logger.info(f"/backup 发送成功 | path={path} user={uid}")
+        except Exception:
+            logger.exception(f"/backup 发送失败 | path={path} user={uid}")
+            await message.answer("备份失败，详情请查看日志。")
 
     # ── /logs 日志查询 ────────────────────────────────────────────────────────
 
     async def cmd_logs(self, message: types.Message):
         """发送最近日志，附级别过滤按钮。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/logs | user={uid}")
         if not self._is_admin(message):
             await message.answer("权限不足。")
+            logger.warning(f"/logs 权限不足 | user={uid}")
             return
         await self._send_logs(message, level_filter="", reply=True)
 
@@ -928,6 +1039,7 @@ class Handlers:
         await cb.answer("已刷新")
 
     async def cb_manage_toggle(self, cb: types.CallbackQuery):
+        uid = cb.from_user.id if cb.from_user else "?"
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
             return
@@ -937,9 +1049,12 @@ class Handlers:
             await cb.answer("番剧不存在。", show_alert=True)
             return
         current = info.get("active", info.get("enabled", True))
-        self.bangumi_service.update_bangumi(bgm_id, "active", not current)
+        new_state = not current
+        self.bangumi_service.update_bangumi(bgm_id, "active", new_state)
         name = info.get("mainname", bgm_id)
-        await cb.answer(f"{'已暂停' if current else '已恢复'}《{name}》")
+        action = "暂停" if current else "恢复"
+        logger.info(f"切换订阅状态 | bgm_id={bgm_id} name={name!r} {action} user={uid}")
+        await cb.answer(f"已{action}《{name}》")
         msg = _cb_message(cb)
         if msg:
             await self._send_manage_keyboard(msg, self.bangumi_service.get_all_bangumis(), reply=False)
@@ -951,6 +1066,7 @@ class Handlers:
         await cb.answer()
 
     async def cb_reset_bgm(self, cb: types.CallbackQuery):
+        uid = cb.from_user.id if cb.from_user else "?"
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
             return
@@ -959,10 +1075,15 @@ class Handlers:
         if not info:
             await cb.answer("番剧不存在。", show_alert=True)
             return
+        name = info.get("mainname", bgm_id)
+        old_nowep = info.get("nowep", 0)
         self.bangumi_service.update_bangumi(bgm_id, "last_sent_hash", "")
         self.bangumi_service.update_bangumi(bgm_id, "sent_hashes", [])
         self.bangumi_service.update_bangumi(bgm_id, "nowep", 0)
-        name = info.get("mainname", bgm_id)
+        self.bangumi_service.update_bangumi(bgm_id, "ep_message_ids", {})
+        self.bangumi_service.update_bangumi(bgm_id, "radio_msg1_id", 0)
+        self.bangumi_service.update_bangumi(bgm_id, "radio_msg2_id", 0)
+        logger.info(f"重置推送进度 | bgm_id={bgm_id} name={name!r} old_nowep={old_nowep} user={uid}")
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text(f"✅ 已重置《{name}》的推送进度。\n下次检查时将重新推送所有集数。")

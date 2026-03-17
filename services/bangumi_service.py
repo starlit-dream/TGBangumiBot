@@ -8,6 +8,7 @@ from typing import Any
 import aiohttp
 from bs4 import BeautifulSoup
 from loguru import logger
+from utils.torrent_parser import parse_torrent_title, episode_matches, TorrentInfo
 
 _WEEKDAY_CN = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
@@ -563,41 +564,96 @@ class BangumiService:
             if tasks:
                 await asyncio.gather(*tasks)
 
+    @staticmethod
+    def _row_title(row) -> str:
+        _, title = BangumiService._extract_magnet(row)
+        if not title:
+            tds = row.select("td")
+            title = tds[1].get_text(strip=True) if len(tds) > 1 else ""
+        return title
+
     def _filter_rows_by_sub(self, rows: list, info: dict) -> list:
         """
-        若番剧配置了字幕组（sub 字段），优先返回标题包含该字幕组名的行；
-        若过滤后为空则回退到全部行，避免漏推。
-        同时按 sublang / format 做软过滤（有匹配则优先，无匹配不丢弃）。
+        多级软过滤（每级有匹配则应用，无匹配则回退）：
+        1. 字幕组名称
+        2. 全集包偏好（prefer_batch=True 优先全集，默认排除全集）
+        3. 字幕语言（CHS/CHT/双语等）
+        4. 封装格式（MP4/MKV等）
+        5. 分辨率偏好
         """
-        sub = (info.get("sub") or "").strip()
-        sublang = [s.upper() for s in (info.get("sublang") or [])]
-        fmt = [f.upper() for f in (info.get("format") or [])]
+        sub          = (info.get("sub") or "").strip()
+        sublang      = [s.upper() for s in (info.get("sublang") or [])]
+        fmt          = [f.upper() for f in (info.get("format") or [])]
+        prefer_res   = (info.get("prefer_res") or "").upper()
+        prefer_batch = bool(info.get("prefer_batch", False))
 
-        def _title(row) -> str:
-            tds = row.select("td")
-            return tds[1].get_text(strip=True) if len(tds) > 1 else ""
+        # 解析所有行
+        parsed: list[tuple] = []  # (row, title, TorrentInfo)
+        for row in rows:
+            title = self._row_title(row)
+            ti = parse_torrent_title(title)
+            parsed.append((row, title, ti))
 
-        # 字幕组过滤
+        def _apply_filter(items, fn, label=""):
+            filtered = [x for x in items if fn(x)]
+            if filtered:
+                return filtered
+            if label:
+                logger.debug(f"过滤 '{label}' 无匹配，回退")
+            return items
+
+        # 1. 字幕组
         if sub:
-            sub_rows = [r for r in rows if sub.lower() in _title(r).lower()]
-            if sub_rows:
-                rows = sub_rows
-            else:
-                logger.debug(f"字幕组 '{sub}' 未匹配任何行，使用全部行")
+            parsed = _apply_filter(
+                parsed,
+                lambda x: sub.lower() in x[1].lower(),
+                f"字幕组={sub}"
+            )
 
-        # 语言软过滤
+        # 2. 优先单集（排除全集包），但若全是全集包则不过滤
+        parsed = _apply_filter(
+            parsed,
+            lambda x: not x[2].is_batch,
+            "排除全集包"
+        )
+
+        # 3. 字幕语言（支持 CHS+CHT 双语匹配）
         if sublang:
-            lang_rows = [r for r in rows if any(l in _title(r).upper() for l in sublang)]
-            if lang_rows:
-                rows = lang_rows
+            def _lang_match(x):
+                ti: TorrentInfo = x[2]
+                title_up = x[1].upper()
+                # 用 parser 结果
+                if ti.langs:
+                    return any(
+                        any(want in lang for lang in ti.langs)
+                        for want in sublang
+                    )
+                # 回退到原始标题匹配
+                return any(l in title_up for l in sublang)
+            parsed = _apply_filter(parsed, _lang_match, f"语言={sublang}")
 
-        # 格式软过滤
+        # 4. 格式
         if fmt:
-            fmt_rows = [r for r in rows if any(f in _title(r).upper() for f in fmt)]
-            if fmt_rows:
-                rows = fmt_rows
+            def _fmt_match(x):
+                ti: TorrentInfo = x[2]
+                if ti.container and ti.container.upper() in fmt:
+                    return True
+                return any(f in x[1].upper() for f in fmt)
+            parsed = _apply_filter(parsed, _fmt_match, f"格式={fmt}")
 
-        return rows
+        # 5. 分辨率
+        if prefer_res:
+            def _res_match(x):
+                ti: TorrentInfo = x[2]
+                return ti.resolution.upper() == prefer_res
+            parsed = _apply_filter(parsed, _res_match, f"分辨率={prefer_res}")
+
+        result = [x[0] for x in parsed]
+        logger.debug(
+            f"_filter_rows_by_sub: {len(rows)}行 → {len(result)}行 "
+            f"| sub={sub!r} lang={sublang} fmt={fmt} res={prefer_res!r}"
+        )
+        return result
 
     async def _check_single_bangumi(
         self,
@@ -659,6 +715,47 @@ class BangumiService:
             return None
 
     # ── bgm 剧集列表 ──────────────────────────────────────────────────────────
+
+    # ── bgm.tv 搜索 ───────────────────────────────────────────────────────────
+
+    async def search_bangumi(self, keyword: str, limit: int = 10) -> list[dict]:
+        """
+        搜索番剧，返回列表。
+        每项：{id, name, name_cn, air_date, summary, image, eps}
+        """
+        url = f"{self._bgm_api_base}/v0/search/subjects"
+        payload = {"keyword": keyword, "filter": {"type": [2]}}
+        timeout = aiohttp.ClientTimeout(total=15)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    url,
+                    json=payload,
+                    params={"limit": limit, "offset": 0},
+                    headers=self._bangumi_api_headers(),
+                ) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        logger.error(f"bgm 搜索失败 | keyword={keyword!r} status={resp.status} body={body[:200]}")
+                        return []
+                    data = await resp.json()
+            results = []
+            for item in (data.get("data") or []):
+                images = item.get("images") or {}
+                results.append({
+                    "id":       item.get("id"),
+                    "name":     item.get("name") or "",
+                    "name_cn":  item.get("name_cn") or "",
+                    "air_date": item.get("date") or "",
+                    "summary":  (item.get("summary") or "")[:200],
+                    "image":    images.get("medium") or images.get("small") or "",
+                    "eps":      item.get("eps") or 0,
+                })
+            logger.info(f"bgm 搜索 | keyword={keyword!r} results={len(results)}")
+            return results
+        except Exception:
+            logger.exception(f"bgm 搜索异常 | keyword={keyword!r}")
+            return []
 
     async def fetch_episodes(self, bgm_id: str, force_refresh: bool = False) -> list[dict]:
         """
@@ -1154,7 +1251,15 @@ class BangumiService:
                 title = tds[1].get_text(strip=True) if len(tds) > 1 else ""
             if not title:
                 continue
-            if any(pat.search(title) for pat in compiled):
+            # 优先用 torrent_parser 精确匹配集数
+            ti = parse_torrent_title(title)
+            if ti.ep_start != -1:
+                if episode_matches(ti, episode):
+                    matched_row = row
+                    matched_title = title
+                    break
+            # 回退到正则匹配
+            elif any(pat.search(title) for pat in compiled):
                 matched_row = row
                 matched_title = title
                 break

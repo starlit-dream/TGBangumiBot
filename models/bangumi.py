@@ -7,12 +7,14 @@ class Bangumi(StatesGroup):
     waiting_for_mikan_id = State()
     # /remove
     waiting_for_remove_bangumi_id = State()
-    # /edit - 只有输入新值时需要文字输入
+    # /edit
     waiting_for_edit_value = State()
-    # /force_dl - 强制下载指定集
+    # /force_dl
     waiting_for_force_dl_ep = State()
-    # /set_sub - 字幕组选择（文字输入备用）
+    # /set_sub
     waiting_for_sub_input = State()
+    # /search
+    waiting_for_search_keyword = State()
 
 # 番剧数据结构
 default_bangumi_data = {
@@ -28,6 +30,9 @@ default_bangumi_data = {
     "epid": [],
     "nowep": 0,
     "active": True,
+    "prefer_res": "",          # 偏好分辨率，如 1080P/720P
+    "prefer_batch": False,     # 是否优先全集包
+    "pikpak_enabled": False,   # 是否启用 PikPak 下载
     # 频道消息记录
     "radio_msg1_id": 0,       # 合集频道第一条消息 ID（封面+信息）
     "radio_msg2_id": 0,       # 合集频道第二条消息 ID（集数列表）
@@ -48,6 +53,9 @@ EDITABLE_FIELDS: dict[str, tuple[str, str, str]] = {
     "nametag":        ("名称标签",                   "list", "葬送的芙莉莲, Frieren"),
     "extinf":         ("扩展信息",                   "list", "自定义标签1, 标签2"),
     "active":         ("是否启用",                   "bool", "true 或 false"),
+    "prefer_res":     ("偏好分辨率",                 "str",  "1080P"),
+    "prefer_batch":   ("优先全集包",                 "bool", "false"),
+    "pikpak_enabled": ("启用 PikPak 下载",           "bool", "false"),
     "last_sent_hash": ("最近推送 hash（重置进度用）", "str",  ""),
     "sent_hashes":    ("已推送 hash 列表（清空去重）", "list", ""),
 }

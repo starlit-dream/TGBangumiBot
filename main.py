@@ -9,6 +9,7 @@ from bot.handlers import Handlers
 from bot.commands import register_commands
 from services.bangumi_service import BangumiService
 from services.qbittorrent_service import QBittorrentService
+from services.pikpak_service import PikPakService
 from utils.logger import logger
 
 def load_config() -> dict:
@@ -46,6 +47,8 @@ UPLOAD_TIMEOUT = int(config.get("upload_timeout_seconds", 300))
 QBT_POLL_INTERVAL = int(config.get("qbt_poll_interval_seconds", 30))
 QBT_POLL_TIMEOUT = int(config.get("qbt_poll_timeout_seconds", 7200))
 BOT_API_SERVER = (config.get("bot_api_server") or "").strip()
+PIKPAK_USERNAME = (config.get("pikpak_username") or "").strip()
+PIKPAK_PASSWORD = (config.get("pikpak_password") or "").strip()
 
 # ==================== 初始化服务 ====================
 bangumi_service = BangumiService(
@@ -60,9 +63,19 @@ qbittorrent_service = None
 try:
     qbittorrent_service = QBittorrentService(QBITTORRENT_HOST, QBITTORRENT_USERNAME, QBITTORRENT_PASSWORD)
 except Exception:
-    # 允许在没有 qBittorrent 的情况下运行（仅推送更新，不自动加种）。
     qbittorrent_service = None
     logger.exception(f"QBittorrent 初始化失败，将跳过自动加种 | host={QBITTORRENT_HOST}")
+
+pikpak_service = None
+if PIKPAK_USERNAME and PIKPAK_PASSWORD:
+    try:
+        pikpak_service = PikPakService(PIKPAK_USERNAME, PIKPAK_PASSWORD)
+        logger.info(f"PikPak 服务已初始化 | user={PIKPAK_USERNAME}")
+    except Exception:
+        pikpak_service = None
+        logger.exception("PikPak 初始化失败，将跳过 PikPak 下载")
+else:
+    logger.info("PikPak 未配置，跳过初始化")
 
 # ==================== 初始化 Bot ====================
 try:
@@ -89,6 +102,7 @@ handlers = Handlers(
     bangumi_service,
     admin_id=ADMIN_ID,
     qbittorrent_service=qbittorrent_service,
+    pikpak_service=pikpak_service,
     radio_channel=RADIO_CHANNEL,
     file_channel=FILE_CHANNEL,
 )

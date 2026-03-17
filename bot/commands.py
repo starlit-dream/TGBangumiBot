@@ -21,5 +21,8 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.receive_mikan_id,    Bangumi.waiting_for_mikan_id)
     dp.message.register(handlers.receive_edit_value,  Bangumi.waiting_for_edit_value)
     dp.message.register(handlers.handle_remove_id,    Bangumi.waiting_for_remove_bangumi_id)
-    dp.message.register(handlers.receive_force_dl_ep, Bangumi.waiting_for_force_dl_ep)
-    dp.message.register(handlers.receive_sub_input,   Bangumi.waiting_for_sub_input)
+    dp.message.register(handlers.receive_force_dl_ep,     Bangumi.waiting_for_force_dl_ep)
+    dp.message.register(handlers.receive_sub_input,         Bangumi.waiting_for_sub_input)
+    dp.message.register(handlers.receive_search_keyword,    Bangumi.waiting_for_search_keyword)
+    # 搜索命令
+    dp.message.register(handlers.cmd_search, Command("search"))

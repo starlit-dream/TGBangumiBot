@@ -81,6 +81,9 @@ class Handlers:
         dp.callback_query.register(self.cb_force_dl_cancel,      F.data == "fdl_cancel")
         dp.callback_query.register(self.cb_force_dl_with_sub,    F.data.startswith("fdl_sub:"))
         dp.callback_query.register(self.cb_force_dl_no_sub,      F.data.startswith("fdl_nosub:"))
+        # 手动上传单集
+        dp.callback_query.register(self.cb_upload_select_bgm,    F.data.startswith("upl_bgm:"))
+        dp.callback_query.register(self.cb_upload_cancel,        F.data == "upl_cancel")
         # 字幕组爬取
         dp.callback_query.register(self.cb_setsub_select_bgm,    F.data.startswith("setsub_bgm:"))
         dp.callback_query.register(self.cb_setsub_pick,          F.data.startswith("setsub_pick:"))
@@ -927,39 +930,48 @@ class Handlers:
             await message.answer("当前没有订阅。")
             return
 
-        lines = ["请输入 Bangumi ID（数字）："]
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+        builder = InlineKeyboardBuilder()
         for bgm_id, info in bangumis.items():
             name = info.get("mainname") or bgm_id
             ep = info.get("ep") or "?"
-            lines.append(f"{bgm_id} - {name}（共 {ep} 集）")
-        await message.answer("\n".join(lines))
-        await state.set_state(Bangumi.waiting_for_upload_file_bgm_id)
+            builder.button(text=f"《{name}》（{bgm_id}，{ep}集）", callback_data=f"upl_bgm:{bgm_id}")
+        builder.button(text="取消", callback_data="upl_cancel")
+        builder.adjust(1)
 
-    async def receive_upload_bgm_id(self, message: types.Message, state: FSMContext):
-        text = (message.text or "").strip()
-        uid = message.from_user.id if message.from_user else "?"
-        if text == "/cancel":
-            await message.answer("已取消。")
-            await state.clear()
-            return
-        if not text.isdigit() or int(text) <= 0:
-            await message.answer("错误：请输入有效的正整数 Bangumi ID。")
-            logger.warning(f"upload_ep 无效 Bangumi ID | user={uid} text={text!r}")
-            return
+        await message.answer("请选择要手动上传的番剧：", reply_markup=builder.as_markup())
 
-        bgm_id = str(int(text))
+    async def cb_upload_select_bgm(self, cb: types.CallbackQuery, state: FSMContext):
+        """按钮选择要手动上传的番剧。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 1)
+        if len(parts) < 2:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        bgm_id = parts[1]
         bangumis = self.bangumi_service.get_all_bangumis()
         entry = bangumis.get(bgm_id)
         if not entry:
-            await message.answer(f"未找到订阅 BGID: {bgm_id}")
-            logger.warning(f"upload_ep 未找到番剧 | bgm_id={bgm_id} user={uid}")
-            await state.clear()
+            await cb.answer("番剧不存在。", show_alert=True)
             return
 
         await state.update_data(upload_bgm_id=bgm_id)
         name = entry.get("mainname") or bgm_id
         await state.set_state(Bangumi.waiting_for_upload_file_ep)
-        await message.answer(f"已选择：《{name}》\n请输入要发布的集数（数字）：")
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(f"已选择：《{name}》\n请输入要发布的集数（数字）：", reply_markup=None)
+        await cb.answer()
+
+    async def cb_upload_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        await state.clear()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已取消。")
+        await cb.answer()
 
     async def receive_upload_ep(self, message: types.Message, state: FSMContext):
         text = (message.text or "").strip()

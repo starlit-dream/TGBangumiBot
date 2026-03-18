@@ -40,3 +40,4 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_s,              Command("s"))
     dp.message.register(handlers.cmd_bangumisearch,  Command("bangumisearch"))
     dp.message.register(handlers.receive_bangumisearch_keyword, Bangumi.waiting_for_bangumisearch_keyword)
+    dp.message.register(handlers.receive_sub_manual_input,      Bangumi.waiting_for_sub_manual_input)

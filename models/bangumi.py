@@ -21,6 +21,8 @@ class Bangumi(StatesGroup):
     waiting_for_pikpak_token = State()
     # /s /bangumisearch 只读搜索
     waiting_for_bangumisearch_keyword = State()
+    # 字幕组多选流程
+    waiting_for_sub_manual_input = State()  # 手动输入新字幕组名
 
 # 番剧数据结构
 default_bangumi_data = {

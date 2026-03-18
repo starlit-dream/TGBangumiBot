@@ -286,7 +286,12 @@ class BangumiService:
             entry["mainname"] = entry.get("main_name")
 
         entry.setdefault("nametag", [])
-        entry.setdefault("sub", "")
+        # 迁移旧 sub 字符串 → subs 列表
+        if "sub" in entry and "subs" not in entry:
+            old_sub = (entry.get("sub") or "").strip()
+            entry["subs"] = [old_sub] if old_sub else []
+        entry.setdefault("subs", [])  # 字幕组列表（多字幕组）
+        entry.setdefault("sub", "")   # 保留兼容字段（取 subs[0]）
         entry.setdefault("sublang", ["CHS"])
         entry.setdefault("format", ["MP4", "H264", "AAC"])
         entry.setdefault("extinf", [])
@@ -424,6 +429,7 @@ class BangumiService:
         mikan_id: int | str,
         mainname: str | None = None,
         nametag: list[str] | None = None,
+        subs: list[str] | None = None,
         sub: str | None = None,
         sublang: list[str] | None = None,
         format: list[str] | None = None,
@@ -447,13 +453,19 @@ class BangumiService:
         except Exception:
             ep_int = 0
 
+        # subs 优先，兼容旧 sub 字符串
+        if subs is None:
+            subs = [(sub or "").strip()] if (sub or "").strip() else []
+        subs = [s.strip() for s in subs if s.strip()]
+
         new_entry = {
             "bgmid": bgm_id_str,
             "mikanid": mikan_id_int,
             "mainname": (mainname or f"番剧{bgm_id_str}").strip(),
             "nametag": nametag or [],
             "bgm_tags": bgm_tags or [],
-            "sub": (sub or "").strip(),
+            "subs": subs,
+            "sub": subs[0] if subs else "",
             "sublang": sublang or ["CHS"],
             "format": format or ["MP4", "H264", "AAC"],
             "extinf": extinf or [],
@@ -610,7 +622,8 @@ class BangumiService:
             ep_count = entry.get("ep") or bgm_data.get("episodes") or 0
             nowep = entry["nowep"]
             nametag = entry.get("nametag") or []
-            sub = entry.get("sub") or ""
+            subs_list = entry.get("subs") or ([entry["sub"]] if entry.get("sub") else [])
+            sub = subs_list[0] if subs_list else ""  # 用于 caption 显示
             sublang = entry.get("sublang") or ["CHS"]
             fmt_list = entry.get("format") or ["MP4", "H264", "AAC"]
             year = (bgm_data.get("air_date") or "").split("-")[0]
@@ -837,11 +850,13 @@ class BangumiService:
             title_el = item.find("title")
             title = title_el.text.strip() if title_el is not None and title_el.text else "未知标题"
 
-            # 过滤字幕组（软过滤：有 sub 配置时尝试匹配）
-            sub = (info.get("sub") or "").strip()
-            if sub and sub.lower() not in title.lower():
-                logger.debug(f"RSS: 标题不含字幕组过滤词，跳过 | sub={sub!r} title={title!r}")
+            # 过滤字幕组（软过滤：subs 列表中任意一个匹配即通过）
+            rss_subs = info.get("subs") or ([info["sub"]] if info.get("sub") else [])
+            rss_subs_lower = [s.strip().lower() for s in rss_subs if s.strip()]
+            if rss_subs_lower and not any(s in title.lower() for s in rss_subs_lower):
+                logger.debug(f"RSS: 标题不含任何字幕组过滤词，跳过 | subs={rss_subs_lower} title={title!r}")
                 continue
+            sub = rss_subs[0] if rss_subs else ""  # 用于 caption 显示
 
             logger.info(f"RSS 发现新集 | bgm_id={bgm_id} title={title!r} hash={torrent_hash[:8]}…")
 
@@ -1142,7 +1157,12 @@ class BangumiService:
         4. 封装格式（MP4/MKV等）
         5. 分辨率偏好
         """
-        sub          = (info.get("sub") or "").strip()
+        # 多字幕组：subs 列表优先，兼容旧 sub 字段
+        raw_subs = info.get("subs") or []
+        if not raw_subs:
+            old_sub = (info.get("sub") or "").strip()
+            raw_subs = [old_sub] if old_sub else []
+        subs         = [s.strip().lower() for s in raw_subs if s.strip()]
         sublang      = [s.upper() for s in (info.get("sublang") or [])]
         fmt          = [f.upper() for f in (info.get("format") or [])]
         prefer_res   = (info.get("prefer_res") or "").upper()
@@ -1163,12 +1183,12 @@ class BangumiService:
                 logger.debug(f"过滤 '{label}' 无匹配，回退")
             return items
 
-        # 1. 字幕组
-        if sub:
+        # 1. 字幕组（多字幕组任意一个匹配即通过）
+        if subs:
             parsed = _apply_filter(
                 parsed,
-                lambda x: sub.lower() in x[1].lower(),
-                f"字幕组={sub}"
+                lambda x: any(s in x[1].lower() for s in subs),
+                f"字幕组={subs}"
             )
 
         # 2. 优先单集（排除全集包），但若全是全集包则不过滤
@@ -1212,7 +1232,7 @@ class BangumiService:
         result = [x[0] for x in parsed]
         logger.debug(
             f"_filter_rows_by_sub: {len(rows)}行 → {len(result)}行 "
-            f"| sub={sub!r} lang={sublang} fmt={fmt} res={prefer_res!r}"
+            f"| subs={subs} lang={sublang} fmt={fmt} res={prefer_res!r}"
         )
         return result
 
@@ -1436,7 +1456,8 @@ class BangumiService:
         weekday = bgm_data.get("weekday_cn") or ""
         end_date = bgm_data.get("end_date") or ""
         summary = (bgm_data.get("summary") or "").strip()
-        sub = entry.get("sub") or ""
+        _subs = entry.get("subs") or ([entry["sub"]] if entry.get("sub") else [])
+        sub = "、".join(_subs) if _subs else ""  # radio msg1 显示所有字幕组
         fmt_list = entry.get("format") or []
         official_site = bgm_data.get("official_site") or ""
 

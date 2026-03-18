@@ -110,6 +110,11 @@ class Handlers:
         dp.callback_query.register(self.cb_bsearch_page,         F.data.startswith("bsearch_page:"))
         dp.callback_query.register(self.cb_bsearch_cancel,       F.data == "bsearch_cancel")
         dp.callback_query.register(self.cb_bsearch_back,         F.data == "bsearch_back")
+        # 字幕组多选界面
+        dp.callback_query.register(self.cb_subpick_toggle,       F.data.startswith("subpick:"))
+        dp.callback_query.register(self.cb_subpick_manual,       F.data.startswith("subpick_manual:"))
+        dp.callback_query.register(self.cb_subpick_confirm,      F.data.startswith("subpick_confirm:"))
+        dp.callback_query.register(self.cb_subpick_cancel,       F.data.startswith("subpick_cancel:"))
 
     def _is_admin(self, message: types.Message) -> bool:
         if not self.admin_id:
@@ -224,7 +229,8 @@ class Handlers:
         await self._do_subscribe(message, state, int(bgm_id), int(text), data)
 
     async def _do_subscribe(
-        self, target, state: FSMContext, bgm_id: int, mikan_id: int, data: dict, bot=None
+        self, target, state: FSMContext, bgm_id: int, mikan_id: int, data: dict,
+        bot=None, subs: list[str] | None = None
     ):
         """统一执行订阅动作（add_bangumi + 推送）。"""
         uid = "?"
@@ -234,18 +240,24 @@ class Handlers:
         bgm_data = data.get("bgm_data") or {}
         raw_tags = bgm_data.get("tags") or []
         bgm_tags = self.bangumi_service._filter_bgm_tags(raw_tags, top_n=8, min_count=50)
-        logger.info(f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} name={data.get('mainname')!r} tags={bgm_tags} user={uid}")
+        # subs 参数优先，否则从 state data 取
+        if subs is None:
+            subs = list(data.get("selected_subs") or [])
+        logger.info(f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} name={data.get('mainname')!r} subs={subs} tags={bgm_tags} user={uid}")
         self.bangumi_service.add_bangumi(
             bgm_id=bgm_id,
             mikan_id=mikan_id,
             mainname=data.get("mainname"),
             ep=data.get("ep"),
             bgm_tags=bgm_tags,
+            subs=subs,
         )
+        subs_text = "、".join(subs) if subs else "未设置"
         reply_text = (
             f"订阅成功。\n"
             f"Bangumi ID: {bgm_id}\n"
             f"Mikan ID: {mikan_id}\n"
+            f"字幕组：{subs_text}\n"
             + (f"标签：{' '.join(bgm_tags)}\n" if bgm_tags else "")
             + "正在发送合集频道主图并检查最新更新..."
         )
@@ -335,7 +347,7 @@ class Handlers:
             await target.answer(text, reply_markup=builder.as_markup())
 
     async def cb_mikan_pick(self, cb: types.CallbackQuery, state: FSMContext):
-        """用户点选 Mikan 搜索结果，直接订阅。"""
+        """用户点选 Mikan 搜索结果 → 弹出字幕组多选界面（强制至少选一个）。"""
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
             return
@@ -350,9 +362,14 @@ class Handlers:
             await cb.answer("数据错误。", show_alert=True)
             return
         await cb.answer()
-        data = await state.get_data()
+        await state.update_data(bgm_id=bgm_id, mikan_id=mikan_id, selected_subs=[])
         msg = _cb_message(cb)
-        await self._do_subscribe(msg, state, bgm_id, mikan_id, data, bot=cb.bot)
+        if msg:
+            await msg.edit_text("正在爬取 Mikan 字幕组列表，请稍候...", reply_markup=None)
+        subgroups = await self.bangumi_service.fetch_mikan_subgroups(mikan_id)
+        await state.update_data(subgroups=subgroups)
+        if msg:
+            await self._show_sub_picker(msg, subgroups, selected=[], mode="add", bgm_id=str(bgm_id))
 
     async def cb_mikan_manual(self, cb: types.CallbackQuery, state: FSMContext):
         """用户点击手动输入 Mikan ID 按钮。"""
@@ -368,6 +385,157 @@ class Handlers:
                 "请直接输入 Mikan ID（数字），或发送 /cancel 取消：",
                 reply_markup=None
             )
+        await cb.answer()
+
+    # ── 字幕组多选界面（通用）─────────────────────────────────────────────────
+
+    async def _show_sub_picker(
+        self, target, subgroups: list, selected: list[str],
+        mode: str, bgm_id: str, edit: bool = True
+    ):
+        """
+        显示字幕组多选界面。
+        mode: "add"（添加番剧流程）或 "setsub"（/set_sub 流程）
+        selected: 当前已勾选的字幕组名称列表
+        """
+        builder = InlineKeyboardBuilder()
+        for sg in subgroups:
+            name = sg["name"]
+            checked = "✅ " if name in selected else "☐ "
+            cb_data = f"subpick:{mode}:{bgm_id}:{name}"
+            # callback_data 长度限制 64 字节，截断名称
+            if len(cb_data.encode()) > 64:
+                cb_data = f"subpick:{mode}:{bgm_id}:{name[:20]}"
+            builder.button(text=f"{checked}{name}", callback_data=cb_data)
+        builder.button(text="✏️ 手动添加", callback_data=f"subpick_manual:{mode}:{bgm_id}")
+        confirm_text = f"✅ 确认（已选 {len(selected)} 个）" if selected else "⚠️ 请至少选择一个"
+        builder.button(text=confirm_text, callback_data=f"subpick_confirm:{mode}:{bgm_id}")
+        builder.button(text="取消", callback_data=f"subpick_cancel:{mode}")
+        builder.adjust(1)
+        selected_text = "、".join(selected) if selected else "（未选）"
+        text = (
+            f"请选择字幕组（可多选，至少一个）：\n"
+            f"当前已选：{selected_text}"
+        )
+        if edit and hasattr(target, "edit_text"):
+            await target.edit_text(text, reply_markup=builder.as_markup())
+        else:
+            await target.answer(text, reply_markup=builder.as_markup())
+
+    async def cb_subpick_toggle(self, cb: types.CallbackQuery, state: FSMContext):
+        """勾选/取消勾选字幕组。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 3)
+        if len(parts) < 4:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        mode, bgm_id, sub_name = parts[1], parts[2], parts[3]
+        data = await state.get_data()
+        selected: list[str] = list(data.get("selected_subs") or [])
+        subgroups: list = data.get("subgroups") or []
+        if sub_name in selected:
+            selected.remove(sub_name)
+        else:
+            selected.append(sub_name)
+        await state.update_data(selected_subs=selected)
+        msg = _cb_message(cb)
+        await cb.answer()
+        if msg:
+            await self._show_sub_picker(msg, subgroups, selected, mode=mode, bgm_id=bgm_id)
+
+    async def cb_subpick_manual(self, cb: types.CallbackQuery, state: FSMContext):
+        """手动输入字幕组名称。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        mode = parts[1] if len(parts) > 1 else "add"
+        bgm_id = parts[2] if len(parts) > 2 else ""
+        await state.update_data(subpick_mode=mode, subpick_bgm_id=bgm_id)
+        await state.set_state(Bangumi.waiting_for_sub_manual_input)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(
+                "请输入字幕组名称（发送 /cancel 取消）：",
+                reply_markup=None
+            )
+        await cb.answer()
+
+    async def receive_sub_manual_input(self, message: types.Message, state: FSMContext):
+        """接收手动输入的字幕组名称，加入 selected_subs 后回到多选界面。"""
+        text = (message.text or "").strip()
+        if text == "/cancel":
+            await message.answer("已取消。")
+            await state.clear()
+            return
+        if not text:
+            await message.answer("名称不能为空，请重新输入：")
+            return
+        data = await state.get_data()
+        selected: list[str] = list(data.get("selected_subs") or [])
+        subgroups: list = data.get("subgroups") or []
+        mode = data.get("subpick_mode") or "add"
+        bgm_id = data.get("subpick_bgm_id") or ""
+        if text not in selected:
+            selected.append(text)
+        # 加入 subgroups 方便显示
+        if not any(sg["name"] == text for sg in subgroups):
+            subgroups.append({"name": text, "subgroup_id": ""})
+        await state.update_data(selected_subs=selected, subgroups=subgroups)
+        await state.set_state(None)  # 清除 FSM state，回到普通状态
+        wait_msg = await message.answer("已添加，回到字幕组选择界面...")
+        await self._show_sub_picker(wait_msg, subgroups, selected, mode=mode, bgm_id=bgm_id, edit=True)
+
+    async def cb_subpick_confirm(self, cb: types.CallbackQuery, state: FSMContext):
+        """确认字幕组选择。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        mode = parts[1] if len(parts) > 1 else "add"
+        bgm_id_str = parts[2] if len(parts) > 2 else ""
+        data = await state.get_data()
+        selected: list[str] = list(data.get("selected_subs") or [])
+        if not selected:
+            await cb.answer("请至少选择一个字幕组！", show_alert=True)
+            return
+        await cb.answer()
+        msg = _cb_message(cb)
+        if mode == "add":
+            # 添加番剧流程：继续执行订阅
+            bgm_id = int(bgm_id_str) if bgm_id_str.isdigit() else 0
+            mikan_id = int(data.get("mikan_id") or 0)
+            if not bgm_id or not mikan_id:
+                if msg:
+                    await msg.edit_text("状态丢失，请重新使用 /add。")
+                await state.clear()
+                return
+            await self._do_subscribe(
+                msg, state, bgm_id, mikan_id, data, bot=cb.bot, subs=selected
+            )
+        elif mode == "setsub":
+            # /set_sub 流程：更新 subs 字段
+            ok1 = self.bangumi_service.update_bangumi(bgm_id_str, "subs", selected)
+            ok2 = self.bangumi_service.update_bangumi(bgm_id_str, "sub", selected[0])
+            name = self.bangumi_service.get_all_bangumis().get(bgm_id_str, {}).get("mainname", bgm_id_str)
+            if msg:
+                if ok1 and ok2:
+                    await msg.edit_text(
+                        f"已将《{name}》的字幕组设为：{'、'.join(selected)}",
+                        reply_markup=None
+                    )
+                else:
+                    await msg.edit_text("更新失败，请重试。", reply_markup=None)
+            await state.clear()
+
+    async def cb_subpick_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        """取消字幕组选择。"""
+        await state.clear()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已取消。", reply_markup=None)
         await cb.answer()
 
     async def cb_mikan_cancel(self, cb: types.CallbackQuery, state: FSMContext):
@@ -836,6 +1004,7 @@ class Handlers:
         await message.answer("请选择要设置字幕组的番剧：", reply_markup=builder.as_markup())
 
     async def cb_setsub_select_bgm(self, cb: types.CallbackQuery, state: FSMContext):
+        """选择要修改字幕组的番剧，弹出多选界面。"""
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
             return
@@ -844,95 +1013,32 @@ class Handlers:
         if not info:
             await cb.answer("番剧不存在。", show_alert=True)
             return
-
         name = info.get("mainname", bgm_id)
         mikan_id = info.get("mikanid") or info.get("mikan_id")
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text(f"《{name}》\n正在爬取 Mikan 字幕组列表，请稍候...", reply_markup=None)
         await cb.answer()
-
         subgroups = await self.bangumi_service.fetch_mikan_subgroups(mikan_id)
-
-        builder = InlineKeyboardBuilder()
-        if subgroups:
-            for sg in subgroups:
-                builder.button(
-                    text=sg["name"],
-                    callback_data=f"setsub_pick:{bgm_id}:{sg['name']}"
-                )
-        builder.button(text="手动输入", callback_data=f"setsub_manual:{bgm_id}")
-        builder.button(text="取消", callback_data="setsub_cancel")
-        builder.adjust(1)
-
-        current_sub = info.get("sub") or "未设置"
-        text = f"《{name}》\n当前字幕组：{current_sub}\n\n"
-        text += "从 Mikan 找到以下字幕组，请选择：" if subgroups else "未找到字幕组，请手动输入："
+        # 当前已选字幕组作为初始勾选状态
+        current_subs = info.get("subs") or ([info["sub"]] if info.get("sub") else [])
+        await state.update_data(selected_subs=current_subs, subgroups=subgroups,
+                                subpick_mode="setsub", subpick_bgm_id=bgm_id)
         if msg:
-            await msg.edit_text(text, reply_markup=builder.as_markup())
+            await self._show_sub_picker(msg, subgroups, selected=current_subs,
+                                        mode="setsub", bgm_id=bgm_id)
 
     async def cb_setsub_pick(self, cb: types.CallbackQuery, state: FSMContext):
-        """直接选择爬取到的字幕组名称。"""
-        uid = cb.from_user.id if cb.from_user else "?"
-        if not self._is_admin_cb(cb):
-            await cb.answer("权限不足。", show_alert=True)
-            return
-        parts = (cb.data or "").split(":", 2)
-        if len(parts) < 3:
-            await cb.answer("数据错误。", show_alert=True)
-            return
-        bgm_id, sub_name = parts[1], parts[2]
-        logger.info(f"设置字幕组 | bgm_id={bgm_id} sub={sub_name!r} user={uid}")
-        ok = self.bangumi_service.update_bangumi(bgm_id, "sub", sub_name)
-        name = self.bangumi_service.get_all_bangumis().get(bgm_id, {}).get("mainname", bgm_id)
-        msg = _cb_message(cb)
-        if msg:
-            if ok:
-                await msg.edit_text(f"已将《{name}》的字幕组设为：{sub_name}")
-                logger.info(f"字幕组设置成功 | bgm_id={bgm_id} name={name!r} sub={sub_name!r}")
-            else:
-                await msg.edit_text("更新失败。")
-                logger.error(f"字幕组设置失败 | bgm_id={bgm_id} sub={sub_name!r}")
-        await cb.answer()
+        """保留兼容性（旧 callback），转发到新多选确认流程。"""
+        await cb.answer("请使用新的多选界面。", show_alert=True)
 
     async def cb_setsub_manual(self, cb: types.CallbackQuery, state: FSMContext):
-        """切换到手动输入字幕组名称。"""
-        if not self._is_admin_cb(cb):
-            await cb.answer("权限不足。", show_alert=True)
-            return
-        bgm_id = (cb.data or "").split(":", 1)[1]
-        await state.update_data(setsub_bgm_id=bgm_id)
-        await state.set_state(Bangumi.waiting_for_sub_input)
-        name = self.bangumi_service.get_all_bangumis().get(bgm_id, {}).get("mainname", bgm_id)
-        msg = _cb_message(cb)
-        if msg:
-            await msg.edit_text(
-                f"修改《{name}》的字幕组\n\n请直接输入字幕组名称（发送 /cancel 取消）：",
-                reply_markup=None
-            )
-        await cb.answer()
+        """保留兼容性（旧 callback）。"""
+        await cb.answer("请使用新的多选界面。", show_alert=True)
 
     async def receive_sub_input(self, message: types.Message, state: FSMContext):
-        text = (message.text or "").strip()
-        if text == "/cancel":
-            await message.answer("已取消。")
-            await state.clear()
-            return
-        if not text:
-            await message.answer("字幕组名称不能为空，请重新输入：")
-            return
-        data = await state.get_data()
-        bgm_id = data.get("setsub_bgm_id")
-        if not bgm_id:
-            await message.answer("状态丢失，请重新使用 /set_sub。")
-            await state.clear()
-            return
-        ok = self.bangumi_service.update_bangumi(bgm_id, "sub", text)
-        name = self.bangumi_service.get_all_bangumis().get(bgm_id, {}).get("mainname", bgm_id)
-        if ok:
-            await message.answer(f"已将《{name}》的字幕组设为：{text}")
-        else:
-            await message.answer("更新失败，请重试。")
+        """保留兼容性（旧 FSM state waiting_for_sub_input）。"""
+        await message.answer("请使用 /set_sub 命令重新操作。")
         await state.clear()
 
     async def cb_setsub_cancel(self, cb: types.CallbackQuery, state: FSMContext):

@@ -26,6 +26,7 @@ class Bangumi(StatesGroup):
     # 手动上传文件→发布到频道
     waiting_for_upload_file_bgm_id = State()
     waiting_for_upload_file_ep = State()
+    waiting_for_upload_file = State()
 
 # 番剧数据结构
 default_bangumi_data = {

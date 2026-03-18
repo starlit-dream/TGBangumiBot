@@ -14,7 +14,7 @@ except ImportError:
 
 from aiogram.types import Message as TgMessage
 from models.bangumi import Bangumi, EDITABLE_FIELDS
-from services.bangumi_service import BangumiService
+from services.bangumi_service import BangumiService, _make_hashtag_token
 
 
 def _cb_message(cb: types.CallbackQuery) -> types.Message | None:
@@ -981,13 +981,163 @@ class Handlers:
             await state.clear()
             return
 
-        await state.clear()
+        await state.update_data(upload_ep=ep)
+        await state.set_state(Bangumi.waiting_for_upload_file)
         await message.answer(
-            "请直接把要发布的文件转发 / 发送给机器人。\n"
-            "在该文件的 caption 里写上 `#upload_ep {bgm_id} {ep}`（空格分隔）。\n"
-            "例：`#upload_ep 544104 2` 表示《不动声色的柏田》第 2 集。"
+            "请发送要发布的文件消息（视频/文件），不需要附加 caption。\n"
+            "注意：请在 2 分钟内发送，且仅发送一条文件消息。"
         )
-        logger.info(f"/upload_ep 请求完成 | bgm_id={bgm_id} ep={ep} user={uid}")
+        logger.info(f"/upload_ep 等待文件 | bgm_id={bgm_id} ep={ep} user={uid}")
+
+    async def receive_upload_file(self, message: types.Message, state: FSMContext):
+        """接收管理员手动上传的文件，并转发到频道。"""
+        uid = message.from_user.id if message.from_user else "?"
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            logger.warning(f"upload_ep 文件阶段权限不足 | user={uid}")
+            await state.clear()
+            return
+
+        data = await state.get_data()
+        bgm_id = data.get("upload_bgm_id")
+        ep = data.get("upload_ep")
+        if not bgm_id or not ep:
+            await message.answer("状态丢失，请重新使用 /upload_ep。")
+            logger.warning(f"upload_ep 状态丢失 | user={uid}")
+            await state.clear()
+            return
+
+        entry = self.bangumi_service.get_all_bangumis().get(str(bgm_id), {})
+        if not entry:
+            await message.answer("番剧不存在，请重新使用 /upload_ep。")
+            logger.warning(f"upload_ep 番剧不存在 | bgm_id={bgm_id} user={uid}")
+            await state.clear()
+            return
+
+        bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
+        if not bgm_data:
+            await message.answer("获取番剧信息失败，请稍后重试。")
+            logger.error(f"upload_ep 获取番剧信息失败 | bgm_id={bgm_id} user={uid}")
+            await state.clear()
+            return
+
+        # 从消息中获取 file_id
+        file_id = None
+        filename = ""
+        if message.video:
+            file_id = message.video.file_id
+            filename = message.video.file_name or f"ep{ep}.mp4"
+        elif message.document:
+            file_id = message.document.file_id
+            filename = message.document.file_name or f"ep{ep}"
+        else:
+            await message.answer("请发送视频或文件消息。")
+            logger.warning(f"upload_ep 收到非文件类型消息 | user={uid}")
+            return
+
+        mainname = entry.get("mainname") or bgm_data.get("name_cn") or bgm_data.get("name") or ""
+        nametag = entry.get("nametag") or []
+        subs_list = entry.get("subs") or ([entry["sub"]] if entry.get("sub") else [])
+        sub = subs_list[0] if subs_list else ""
+        sublang = entry.get("sublang") or ["CHS"]
+        fmt_list = entry.get("format") or ["MP4", "H264", "AAC"]
+        year = (bgm_data.get("air_date") or "").split("-")[0]
+        season = bgm_data.get("season") or ""
+        season_text = f"#{year}年{season}季" if year and season else ""
+        ep_count = entry.get("ep") or bgm_data.get("episodes") or 0
+
+        # 构造与自动推送相同风格的 caption
+        name_tag_parts: list[str] = []
+        main_token = _make_hashtag_token(mainname)
+        if main_token:
+            name_tag_parts.append(f"#{main_token}")
+        for t in nametag:
+            tok = _make_hashtag_token(t)
+            if tok:
+                name_tag_parts.append(f"#{tok}")
+        name_tags = " ".join(name_tag_parts)
+
+        sub_token = _make_hashtag_token(sub) if sub else ""
+        sub_tag = f"#{sub_token}" if sub_token else ""
+        lang_tags = " ".join(f"#{_make_hashtag_token(l)}" for l in sublang if _make_hashtag_token(l))
+        fmt_tags = " ".join(f"#{_make_hashtag_token(f)}" for f in fmt_list if _make_hashtag_token(f))
+        fin_tag = " #fin" if ep_count > 0 and int(ep) >= ep_count else ""
+        bgm_tags = entry.get("bgm_tags") or []
+        tag_tokens: list[str] = []
+        for t in bgm_tags:
+            tok = _make_hashtag_token(t)
+            if tok:
+                tag_tokens.append(f"#{tok}")
+        tag_line = " ".join(tag_tokens)
+
+        caption = (
+            f"名称： {name_tags}\n"
+            f"集数：{ep}{fin_tag}\n"
+            f"字幕组： {sub_tag}\n"
+            f"语言： {lang_tags}\n"
+            f"时间： {season_text}\n"
+            f"格式： {fmt_tags}\n"
+            + (f"标签： {tag_line}\n" if tag_line else "")
+            + f"Bangumi：https://bgm.tv/subject/{bgm_id}\n"
+            f"原始名称：{filename}"
+        )
+
+        # 利用 file_id 直接转发到文件频道
+        if not self.file_channel:
+            await message.answer("文件频道未配置，无法发布。")
+            logger.warning(f"upload_ep 文件频道未配置 | bgm_id={bgm_id} user={uid}")
+            await state.clear()
+            return
+
+        try:
+            if message.video:
+                sent = await message.bot.send_video(
+                    self.file_channel,
+                    video=file_id,
+                    caption=caption,
+                    supports_streaming=True,
+                )
+            else:
+                sent = await message.bot.send_document(
+                    self.file_channel,
+                    document=file_id,
+                    caption=caption,
+                )
+        except Exception:
+            logger.exception(f"upload_ep 发布到文件频道失败 | bgm_id={bgm_id} ep={ep}")
+            await message.answer("发布到文件频道失败，请查看日志。")
+            await state.clear()
+            return
+
+        # 更新 ep_message_ids，方便 /remove 和合集频道跳转
+        ep_message_ids = entry.setdefault("ep_message_ids", {})
+        ep_message_ids[str(ep)] = sent.message_id
+        self.bangumi_service._save_bangumis()
+
+        # 更新 nowep（若此集是新的最高集数）
+        try:
+            nowep = int(entry.get("nowep") or 0)
+        except Exception:
+            nowep = 0
+        if int(ep) > nowep:
+            entry["nowep"] = int(ep)
+            self.bangumi_service._save_bangumis()
+
+        # 更新合集频道
+        try:
+            episodes = await self.bangumi_service.fetch_episodes(str(bgm_id))
+            await self.bangumi_service._push_radio_channel(
+                message.bot, self.radio_channel, str(bgm_id), bgm_data, entry, episodes
+            )
+        except Exception:
+            logger.exception(f"upload_ep 更新合集频道失败 | bgm_id={bgm_id} ep={ep}")
+
+        await message.answer("已发布到文件频道。")
+        logger.info(
+            f"upload_ep 完成 | bgm_id={bgm_id} ep={ep} file_id={file_id} "
+            f"msg_id={sent.message_id} user={uid}"
+        )
+        await state.clear()
 
     # ── /force_dl 强制下载指定集 ───────────────────────────────────────────────
 

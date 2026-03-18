@@ -48,3 +48,4 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.receive_sub_manual_input,      Bangumi.waiting_for_sub_manual_input)
     dp.message.register(handlers.receive_upload_bgm_id,         Bangumi.waiting_for_upload_file_bgm_id)
     dp.message.register(handlers.receive_upload_ep,             Bangumi.waiting_for_upload_file_ep)
+    dp.message.register(handlers.receive_upload_file,           Bangumi.waiting_for_upload_file)

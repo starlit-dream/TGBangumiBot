@@ -23,6 +23,9 @@ class Bangumi(StatesGroup):
     waiting_for_bangumisearch_keyword = State()
     # 字幕组多选流程
     waiting_for_sub_manual_input = State()  # 手动输入新字幕组名
+    # 手动上传文件→发布到频道
+    waiting_for_upload_file_bgm_id = State()
+    waiting_for_upload_file_ep = State()
 
 # 番剧数据结构
 default_bangumi_data = {

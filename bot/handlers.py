@@ -254,7 +254,26 @@ class Handlers:
         # subs 参数优先，否则从 state data 取
         if subs is None:
             subs = list(data.get("selected_subs") or [])
-        logger.info(f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} name={data.get('mainname')!r} subs={subs} tags={bgm_tags} user={uid}")
+
+        # 若只选择了一个字幕组，尝试从爬取到的 subgroups 中带出 subgroup_id，
+        # 以便后续直接调用 Mikan 的 ExpandEpisodeTable 展开完整集数列表。
+        subgroup_id: str | None = None
+        if len(subs) == 1:
+            subgroups = data.get("subgroups") or []
+            for sg in subgroups:
+                try:
+                    name = str(sg.get("name") or "").strip()
+                    sgid = str(sg.get("subgroup_id") or "").strip()
+                except Exception:
+                    continue
+                if name and sgid and name == subs[0]:
+                    subgroup_id = sgid
+                    break
+
+        logger.info(
+            f"添加番剧订阅 | bgm_id={bgm_id} mikan_id={mikan_id} "
+            f"name={data.get('mainname')!r} subs={subs} subgroup_id={subgroup_id!r} tags={bgm_tags} user={uid}"
+        )
         self.bangumi_service.add_bangumi(
             bgm_id=bgm_id,
             mikan_id=mikan_id,
@@ -262,6 +281,7 @@ class Handlers:
             ep=data.get("ep"),
             bgm_tags=bgm_tags,
             subs=subs,
+            subgroup_id=subgroup_id,
         )
         subs_text = "、".join(subs) if subs else "未设置"
         reply_text = (
@@ -764,6 +784,50 @@ class Handlers:
             logger.error(f"字段更新失败 | bgm_id={bgm_id} field={field} value={value!r}")
         await state.clear()
 
+    async def _delete_bangumi_channel_messages(self, bot, bgm_id: str, entry: dict) -> None:
+        """删除与番剧相关的频道消息（文件频道 + 合集频道）。"""
+        if not entry:
+            return
+
+        # 文件频道：每集对应的消息
+        ep_message_ids = entry.get("ep_message_ids") or {}
+        if self.file_channel and isinstance(ep_message_ids, dict):
+            for ep_str, msg_id in ep_message_ids.items():
+                try:
+                    mid = int(msg_id)
+                except Exception:
+                    continue
+                if mid <= 0:
+                    continue
+                try:
+                    await bot.delete_message(self.file_channel, mid)
+                    logger.info(
+                        f"删除文件频道消息成功 | bgm_id={bgm_id} ep={ep_str} msg_id={mid}"
+                    )
+                except Exception:
+                    logger.warning(
+                        f"删除文件频道消息失败 | bgm_id={bgm_id} ep={ep_str} msg_id={mid}"
+                    )
+
+        # 合集频道：主图 + 集数列表
+        if self.radio_channel:
+            for field in ("radio_msg1_id", "radio_msg2_id"):
+                try:
+                    mid = int(entry.get(field) or 0)
+                except Exception:
+                    continue
+                if mid <= 0:
+                    continue
+                try:
+                    await bot.delete_message(self.radio_channel, mid)
+                    logger.info(
+                        f"删除合集频道消息成功 | bgm_id={bgm_id} field={field} msg_id={mid}"
+                    )
+                except Exception:
+                    logger.warning(
+                        f"删除合集频道消息失败 | bgm_id={bgm_id} field={field} msg_id={mid}"
+                    )
+
     # ── /remove ───────────────────────────────────────────────────────────────
 
     async def cmd_remove(self, message: types.Message, state: FSMContext):
@@ -778,8 +842,11 @@ class Handlers:
             await message.answer("无订阅可删除。")
             return
 
-        ids = ", ".join(bangumis.keys())
-        await message.answer(f"请输入要删除的 Bangumi ID（数字）：\n可用 ID：{ids}")
+        lines = ["请输入要删除的 Bangumi ID（数字）："]
+        for bgm_id, info in bangumis.items():
+            name = info.get("mainname") or bgm_id
+            lines.append(f"{bgm_id} - {name}")
+        await message.answer("\n".join(lines))
         await state.set_state(Bangumi.waiting_for_remove_bangumi_id)
 
     async def handle_remove_id(self, message: types.Message, state: FSMContext):
@@ -791,14 +858,31 @@ class Handlers:
             return
 
         bgm_id = str(int(text))
-        logger.info(f"删除番剧订阅 | bgm_id={bgm_id} user={uid}")
-        name = self.bangumi_service.remove_bangumi(bgm_id)
-        if not name:
+        bangumis = self.bangumi_service.get_all_bangumis()
+        entry = bangumis.get(bgm_id)
+        if not entry:
             await message.answer(f"未找到订阅 BGID: {bgm_id}")
             logger.warning(f"删除失败：未找到 | bgm_id={bgm_id} user={uid}")
+            return
+
+        name = entry.get("mainname") or entry.get("name") or bgm_id
+        logger.info(f"删除番剧订阅（含频道消息）| bgm_id={bgm_id} name={name!r} user={uid}")
+
+        # 先尝试删除频道中的相关消息
+        await self._delete_bangumi_channel_messages(message.bot, bgm_id, entry)
+
+        removed_name = self.bangumi_service.remove_bangumi(bgm_id)
+        if not removed_name:
+            await message.answer(f"未找到订阅 BGID: {bgm_id}")
+            logger.warning(f"删除失败（数据不一致）| bgm_id={bgm_id} user={uid}")
         else:
-            await message.answer(f"已删除订阅：《{name}》")
-            logger.info(f"删除成功 | bgm_id={bgm_id} name={name!r} user={uid}")
+            await message.answer(
+                f"已删除订阅：《{removed_name}》\n"
+                f"已尝试清理文件频道和合集频道中的相关历史消息。"
+            )
+            logger.info(
+                f"删除成功（含频道消息）| bgm_id={bgm_id} name={removed_name!r} user={uid}"
+            )
         await state.clear()
 
     # ── /check ────────────────────────────────────────────────────────────────
@@ -826,6 +910,84 @@ class Handlers:
         except Exception:
             logger.exception(f"手动全量检查异常 | user={uid}")
             await message.answer("检查出错，详情请查看日志。")
+
+    # ── /upload_ep 手动上传单集 ──────────────────────────────────────────────
+
+    async def cmd_upload_ep(self, message: types.Message, state: FSMContext):
+        """管理员指定番剧 + 集数，然后手动上传文件，由 bot 发布到频道。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/upload_ep | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            logger.warning(f"/upload_ep 权限不足 | user={uid}")
+            return
+
+        bangumis = self.bangumi_service.get_all_bangumis()
+        if not bangumis:
+            await message.answer("当前没有订阅。")
+            return
+
+        lines = ["请输入 Bangumi ID（数字）："]
+        for bgm_id, info in bangumis.items():
+            name = info.get("mainname") or bgm_id
+            ep = info.get("ep") or "?"
+            lines.append(f"{bgm_id} - {name}（共 {ep} 集）")
+        await message.answer("\n".join(lines))
+        await state.set_state(Bangumi.waiting_for_upload_file_bgm_id)
+
+    async def receive_upload_bgm_id(self, message: types.Message, state: FSMContext):
+        text = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
+        if text == "/cancel":
+            await message.answer("已取消。")
+            await state.clear()
+            return
+        if not text.isdigit() or int(text) <= 0:
+            await message.answer("错误：请输入有效的正整数 Bangumi ID。")
+            logger.warning(f"upload_ep 无效 Bangumi ID | user={uid} text={text!r}")
+            return
+
+        bgm_id = str(int(text))
+        bangumis = self.bangumi_service.get_all_bangumis()
+        entry = bangumis.get(bgm_id)
+        if not entry:
+            await message.answer(f"未找到订阅 BGID: {bgm_id}")
+            logger.warning(f"upload_ep 未找到番剧 | bgm_id={bgm_id} user={uid}")
+            await state.clear()
+            return
+
+        await state.update_data(upload_bgm_id=bgm_id)
+        name = entry.get("mainname") or bgm_id
+        await state.set_state(Bangumi.waiting_for_upload_file_ep)
+        await message.answer(f"已选择：《{name}》\n请输入要发布的集数（数字）：")
+
+    async def receive_upload_ep(self, message: types.Message, state: FSMContext):
+        text = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
+        if text == "/cancel":
+            await message.answer("已取消。")
+            await state.clear()
+            return
+        if not text.isdigit() or int(text) <= 0:
+            await message.answer("请输入有效的正整数集数，或发送 /cancel 取消：")
+            logger.warning(f"upload_ep 无效集数输入 | user={uid} text={text!r}")
+            return
+
+        ep = int(text)
+        data = await state.get_data()
+        bgm_id = data.get("upload_bgm_id")
+        if not bgm_id:
+            await message.answer("状态丢失，请重新使用 /upload_ep。")
+            await state.clear()
+            return
+
+        await state.clear()
+        await message.answer(
+            "请直接把要发布的文件转发 / 发送给机器人。\n"
+            "在该文件的 caption 里写上 `#upload_ep {bgm_id} {ep}`（空格分隔）。\n"
+            "例：`#upload_ep 544104 2` 表示《不动声色的柏田》第 2 集。"
+        )
+        logger.info(f"/upload_ep 请求完成 | bgm_id={bgm_id} ep={ep} user={uid}")
 
     # ── /force_dl 强制下载指定集 ───────────────────────────────────────────────
 

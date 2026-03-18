@@ -26,6 +26,7 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_pikpak_relogin,  Command("pikpak_relogin"))
     dp.message.register(handlers.cmd_pikpak_set_token,Command("pikpak_set_token"))
     dp.message.register(handlers.cmd_pikpak_help,     Command("pikpak_help"))
+    dp.message.register(handlers.cmd_upload_ep,       Command("upload_ep"))
     # FSM 文字输入 handlers
     dp.message.register(handlers.receive_bangumi_id,  Bangumi.waiting_for_bangumi_id)
     dp.message.register(handlers.receive_mikan_id,    Bangumi.waiting_for_mikan_id)
@@ -36,6 +37,8 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.receive_search_keyword,    Bangumi.waiting_for_search_keyword)
     dp.message.register(handlers.receive_mikan_id_manual,    Bangumi.waiting_for_mikan_id_manual)
     dp.message.register(handlers.receive_pikpak_token,       Bangumi.waiting_for_pikpak_token)
+    dp.message.register(handlers.receive_upload_bgm_id,      Bangumi.waiting_for_upload_file_bgm_id)
+    dp.message.register(handlers.receive_upload_ep,          Bangumi.waiting_for_upload_file_ep)
     # 搜索命令
     dp.message.register(handlers.cmd_search, Command("search"))
     # 只读番剧检索
@@ -43,3 +46,5 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_bangumisearch,  Command("bangumisearch"))
     dp.message.register(handlers.receive_bangumisearch_keyword, Bangumi.waiting_for_bangumisearch_keyword)
     dp.message.register(handlers.receive_sub_manual_input,      Bangumi.waiting_for_sub_manual_input)
+    dp.message.register(handlers.receive_upload_bgm_id,         Bangumi.waiting_for_upload_file_bgm_id)
+    dp.message.register(handlers.receive_upload_ep,             Bangumi.waiting_for_upload_file_ep)

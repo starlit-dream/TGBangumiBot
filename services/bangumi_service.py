@@ -120,6 +120,7 @@ class BangumiService:
         upload_timeout: int = 300,
         qbt_poll_interval: int = 30,
         qbt_poll_timeout: int = 7200,
+        admin_id: int = 0,
     ):
         self.data_dir = data_dir
         self.bangumis_file = os.path.join(data_dir, bangumis_file)
@@ -131,6 +132,7 @@ class BangumiService:
         self.upload_timeout = upload_timeout
         self.qbt_poll_interval = qbt_poll_interval
         self.qbt_poll_timeout = qbt_poll_timeout
+        self._admin_id = admin_id
 
         self.bangumis = self._load_bangumis()
 
@@ -301,6 +303,9 @@ class BangumiService:
         entry.setdefault("episodes_cache", [])
         entry.setdefault("episodes_cache_at", "")
         entry.setdefault("bgm_tags", [])  # 来自 bgm.tv 的 tag 列表（字符串）
+        entry.setdefault("finished_notified", False)  # 是否已发过完结通知
+        entry.setdefault("retry_queue", [])  # 下载失败重试队列
+        entry.setdefault("subgroup_id", "")  # Mikan 字幕组 ID（用于 RSS）
         return entry
 
     def _load_bangumis(self) -> dict[str, dict]:
@@ -337,6 +342,56 @@ class BangumiService:
         r'^(\d{4}年?\d{0,2}月?|TV|OVA|OAD|WEB|BD|日本|中国|中文|\d{4})$',
         re.IGNORECASE
     )
+
+    @staticmethod
+    def _calc_rating_line(rating: dict | None) -> str:
+        """
+        从 bgm.tv rating 字段计算评分行。
+        格式：评分： 8.123 ± 1.456（口味统一）
+        标准差评价：
+          < 1.0  → 口味统一
+          < 1.5  → 略有争议
+          < 2.0  → 评价分歧
+          >= 2.0 → 强烈争议
+        """
+        if not rating or not isinstance(rating, dict):
+            return ""
+        score = rating.get("score")
+        count_dict = rating.get("count") or {}
+        if not score:
+            return ""
+        try:
+            score_f = float(score)
+        except Exception:
+            return ""
+        # 加权标准差
+        total_votes = 0
+        weighted_sum = 0.0
+        weighted_sq_sum = 0.0
+        for k, v in count_dict.items():
+            try:
+                val = int(k)
+                cnt = int(v)
+            except Exception:
+                continue
+            total_votes += cnt
+            weighted_sum += val * cnt
+            weighted_sq_sum += val * val * cnt
+        if total_votes > 0:
+            mean = weighted_sum / total_votes
+            variance = weighted_sq_sum / total_votes - mean * mean
+            std = variance ** 0.5
+        else:
+            std = 0.0
+        if std < 1.0:
+            std_label = "口味统一"
+        elif std < 1.5:
+            std_label = "略有争议"
+        elif std < 2.0:
+            std_label = "评价分歧"
+        else:
+            std_label = "强烈争议"
+        return f"评分： {score_f:.3f} ± {std:.3f}（{std_label}）"
 
     @classmethod
     def _filter_bgm_tags(
@@ -411,6 +466,33 @@ class BangumiService:
         }
         self.bangumis[bgm_id_str] = self._migrate_entry(new_entry)
         self._save_bangumis()
+
+    async def refresh_bgm_tags_for_all(self, delay_seconds: float = 0.5) -> tuple[int, int]:
+        """重新从 bgm.tv 拉取 tags，为所有番剧刷新 bgm_tags。
+
+        返回 (成功数量, 失败数量)。为防止触发限流，每个条目之间会 sleep 一小段时间。
+        """
+        ok = 0
+        fail = 0
+        for bgm_id, entry in self.bangumis.items():
+            try:
+                info = await self.get_bangumi_info(bgm_id)
+                if not info:
+                    logger.warning(f"refresh_bgm_tags_for_all: 获取 Bangumi 信息失败 | bgm_id={bgm_id}")
+                    fail += 1
+                    continue
+                raw_tags = info.get("tags") or []
+                tags = self._filter_bgm_tags(raw_tags, top_n=8, min_count=50)
+                entry["bgm_tags"] = tags
+                logger.info(f"刷新 bgm_tags 成功 | bgm_id={bgm_id} tags={tags}")
+                ok += 1
+            except Exception:
+                logger.exception(f"刷新 bgm_tags 失败 | bgm_id={bgm_id}")
+                fail += 1
+            if delay_seconds > 0:
+                await asyncio.sleep(delay_seconds)
+        self._save_bangumis()
+        return ok, fail
 
     def update_bangumi(self, bgm_id: str, field: str, value: Any) -> bool:
         """更新番剧指定字段。返回 True 表示成功。"""
@@ -577,6 +659,7 @@ class BangumiService:
                         await pikpak_service.delete_file(file_id)
                     else:
                         logger.warning(f"PikPak 下载未完成或失败 | task_id={task_id}")
+                        self._enqueue_retry(bgm_id, magnet, title)
 
             if not use_pikpak:
                 if qbittorrent_service:
@@ -597,6 +680,7 @@ class BangumiService:
                         qbittorrent_service.delete_torrent(torrent_hash, delete_files=False)
                     else:
                         logger.warning(f"下载未完成或文件不存在，跳过上传 | hash={torrent_hash[:8]}…")
+                        self._enqueue_retry(bgm_id, magnet, title)
                 else:
                     # 无 qbt，仅发文字到文件频道
                     file_msg_id = await self._send_file_channel_text(
@@ -620,6 +704,33 @@ class BangumiService:
                 f"推送成功 | bgm_id={bgm_id} name={mainname!r} ep={nowep}/{ep_count} "
                 f"hash={torrent_hash[:8]}… title={title!r}"
             )
+
+            # ── 完结检测 ────────────────────────────────────────────────────
+            if (
+                ep_count > 0
+                and nowep >= ep_count
+                and not entry.get("finished_notified")
+            ):
+                entry["finished_notified"] = True
+                self._save_bangumis()
+                logger.info(f"番剧完结 | bgm_id={bgm_id} name={mainname!r} nowep={nowep} ep_count={ep_count}")
+                # 更新 radio msg1（加完结标记）
+                msg1_id = entry.get("radio_msg1_id") or 0
+                if msg1_id:
+                    await self._update_radio_msg1(bot, radio_channel, bgm_id, bgm_data, entry, msg1_id)
+                # 向 admin 私信
+                if getattr(self, "_admin_id", 0):
+                    try:
+                        await bot.send_message(
+                            self._admin_id,
+                            f"🎉 番剧完结通知\n"
+                            f"《{mainname}》已更新至第 {nowep} 集，达到预计集数 {ep_count}，全集完结。\n"
+                            f"Bangumi：https://bgm.tv/subject/{bgm_id}"
+                        )
+                        logger.info(f"完结私信已发送 | admin={self._admin_id} bgm_id={bgm_id}")
+                    except Exception:
+                        logger.exception(f"发送完结私信失败 | admin={self._admin_id} bgm_id={bgm_id}")
+
             return False  # 新条目已推送，继续遍历剩余行
 
         except Exception:
@@ -633,6 +744,242 @@ class BangumiService:
                 f"处理种子行失败 | bgm_id={bgm_id} name={info.get('mainname','?')} title={title_safe!r}"
             )
             return False
+
+    async def fetch_rss_updates(
+        self,
+        bgm_id: str,
+        info: dict,
+        qbittorrent_service,
+        pikpak_service,
+        bot,
+        radio_channel,
+        file_channel,
+    ) -> None:
+        """
+        通过 Mikan RSS Feed 检查单个番剧更新。
+        RSS URL: https://mikanani.me/RSS/Bangumi?bangumiId={mikan_id}&subgroupid={subgroup_id}
+        """
+        import xml.etree.ElementTree as ET
+        mikan_id = info.get("mikanid") or info.get("mikan_id")
+        subgroup_id = info.get("subgroup_id") or ""
+        if not mikan_id:
+            logger.warning(f"RSS 检查跳过：未配置 mikan_id | bgm_id={bgm_id}")
+            return
+        url = f"https://mikanani.me/RSS/Bangumi?bangumiId={mikan_id}"
+        if subgroup_id:
+            url += f"&subgroupid={subgroup_id}"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        }
+        timeout = aiohttp.ClientTimeout(total=20)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url, headers=headers) as resp:
+                    if resp.status != 200:
+                        logger.warning(f"RSS 请求失败 | bgm_id={bgm_id} mikan_id={mikan_id} status={resp.status}")
+                        return
+                    xml_text = await resp.text()
+        except asyncio.TimeoutError:
+            logger.error(f"RSS 请求超时 | bgm_id={bgm_id} mikan_id={mikan_id} url={url}")
+            return
+        except Exception:
+            logger.exception(f"RSS 请求异常 | bgm_id={bgm_id} mikan_id={mikan_id} url={url}")
+            return
+
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError:
+            logger.error(f"RSS XML 解析失败 | bgm_id={bgm_id} mikan_id={mikan_id}")
+            return
+
+        ns = {"torrent": "https://mikanani.me/0.1/"}
+        items = root.findall(".//item")
+        if not items:
+            logger.debug(f"RSS 无新条目 | bgm_id={bgm_id} mikan_id={mikan_id}")
+            return
+
+        logger.info(f"RSS 获取到 {len(items)} 条目 | bgm_id={bgm_id} mikan_id={mikan_id}")
+
+        # 构造伪 BeautifulSoup row 不现实，改为直接从 RSS item 提取 magnet 并调用精简处理逻辑
+        sent_hashes: list = info.setdefault("sent_hashes", [])
+        last_hash = info.get("last_sent_hash") or ""
+
+        for item in items:
+            # 提取磁力链接：<enclosure url="magnet:..."> 或 <link>
+            magnet = ""
+            enclosure = item.find("enclosure")
+            if enclosure is not None:
+                magnet = str(enclosure.get("url") or "")
+            if not magnet:
+                link = item.find("link")
+                if link is not None and link.text:
+                    magnet = link.text.strip()
+            if not magnet or not magnet.startswith("magnet:"):
+                # 尝试 torrent:link
+                tl = item.find("torrent:link", ns)
+                if tl is not None and tl.text:
+                    magnet = tl.text.strip()
+            if not magnet:
+                continue
+
+            match = re.search(r"btih:([0-9a-fA-F]{40,64})", magnet, re.IGNORECASE)
+            if not match:
+                continue
+            torrent_hash = match.group(1).upper()
+
+            if torrent_hash == last_hash:
+                logger.debug(f"RSS: 遇到已处理 hash，停止 | bgm_id={bgm_id} hash={torrent_hash[:8]}…")
+                break
+            if torrent_hash in sent_hashes:
+                continue
+
+            title_el = item.find("title")
+            title = title_el.text.strip() if title_el is not None and title_el.text else "未知标题"
+
+            # 过滤字幕组（软过滤：有 sub 配置时尝试匹配）
+            sub = (info.get("sub") or "").strip()
+            if sub and sub.lower() not in title.lower():
+                logger.debug(f"RSS: 标题不含字幕组过滤词，跳过 | sub={sub!r} title={title!r}")
+                continue
+
+            logger.info(f"RSS 发现新集 | bgm_id={bgm_id} title={title!r} hash={torrent_hash[:8]}…")
+
+            # 复用现有 HTML 页面处理（需要构造伪 row）——改为直接内联下载+推送逻辑
+            # 更新 entry
+            sent_hashes.append(torrent_hash)
+            info["nowep"] = len(sent_hashes)
+            info["last_sent_hash"] = torrent_hash
+            self._save_bangumis()
+
+            bgm_data = await self.get_bangumi_info(bgm_id)
+            if not bgm_data:
+                logger.error(f"RSS: 获取番剧信息失败 | bgm_id={bgm_id}")
+                continue
+
+            mainname = info.get("mainname") or bgm_data.get("name_cn") or bgm_data.get("name") or title
+            ep_count = info.get("ep") or bgm_data.get("episodes") or 0
+            nowep = info["nowep"]
+            nametag = info.get("nametag") or []
+            sublang = info.get("sublang") or ["CHS"]
+            fmt_list = info.get("format") or ["MP4", "H264", "AAC"]
+            year = (bgm_data.get("air_date") or "").split("-")[0]
+            season = bgm_data.get("season") or ""
+            season_text = f"#{year}年{season}季" if year and season else ""
+
+            file_msg_id = 0
+            use_pikpak = bool(info.get("pikpak_enabled")) and pikpak_service is not None
+            if use_pikpak:
+                if not pikpak_service.is_available:
+                    ok2 = await pikpak_service.login()
+                    if not ok2:
+                        logger.warning("RSS: PikPak 登录失败，回退 qBT")
+                        use_pikpak = False
+            if use_pikpak:
+                task_id, file_id = await pikpak_service.offline_download(magnet)
+                if not task_id:
+                    logger.warning(f"RSS: PikPak 提交失败 | bgm_id={bgm_id}")
+                    self._enqueue_retry(bgm_id, magnet, title)
+                    use_pikpak = False
+                else:
+                    dl_ok, file_id = await pikpak_service.wait_for_completion(task_id)
+                    if dl_ok and file_id:
+                        status2 = await pikpak_service.get_task_status(task_id)
+                        file_name = status2.get("name") or title
+                        dl_url = await pikpak_service.get_download_url(file_id)
+                        if dl_url:
+                            file_path = await self._download_url_to_file(dl_url, file_name)
+                            if file_path and os.path.exists(file_path):
+                                filename = os.path.basename(file_path)
+                                file_msg_id = await self._upload_video_to_file_channel(
+                                    bot, file_channel, file_path, filename,
+                                    bgm_id, bgm_data, info, nowep, ep_count,
+                                    mainname, nametag, sub, sublang, fmt_list, season_text, title
+                                )
+                                try:
+                                    os.remove(file_path)
+                                except Exception:
+                                    logger.exception(f"RSS: 删除本地文件失败 | path={file_path}")
+                        await pikpak_service.delete_file(file_id)
+                    else:
+                        logger.warning(f"RSS: PikPak 下载失败 | bgm_id={bgm_id}")
+                        self._enqueue_retry(bgm_id, magnet, title)
+            if not use_pikpak:
+                if qbittorrent_service:
+                    qbittorrent_service.add_torrent(magnet)
+                    dl_ok, file_path, filename = await self._wait_for_download(torrent_hash, qbittorrent_service)
+                    if dl_ok and file_path and os.path.exists(file_path):
+                        file_msg_id = await self._upload_video_to_file_channel(
+                            bot, file_channel, file_path, filename,
+                            bgm_id, bgm_data, info, nowep, ep_count,
+                            mainname, nametag, sub, sublang, fmt_list, season_text, title
+                        )
+                        try:
+                            os.remove(file_path)
+                        except Exception:
+                            logger.exception(f"RSS: 删除本地文件失败 | path={file_path}")
+                        qbittorrent_service.delete_torrent(torrent_hash, delete_files=False)
+                    else:
+                        logger.warning(f"RSS: qBT 下载失败 | bgm_id={bgm_id} hash={torrent_hash[:8]}…")
+                        self._enqueue_retry(bgm_id, magnet, title)
+                else:
+                    file_msg_id = await self._send_file_channel_text(
+                        bot, file_channel, bgm_id, bgm_data, info, nowep, ep_count,
+                        mainname, nametag, sub, sublang, fmt_list, season_text, title
+                    )
+
+            if file_msg_id:
+                ep_message_ids = info.setdefault("ep_message_ids", {})
+                ep_message_ids[str(nowep)] = file_msg_id
+                self._save_bangumis()
+
+            episodes = await self.fetch_episodes(bgm_id)
+            await self._push_radio_channel(bot, radio_channel, bgm_id, bgm_data, info, episodes)
+
+            logger.info(f"RSS 推送成功 | bgm_id={bgm_id} name={mainname!r} ep={nowep}/{ep_count}")
+
+            # 完结检测
+            if ep_count > 0 and nowep >= ep_count and not info.get("finished_notified"):
+                info["finished_notified"] = True
+                self._save_bangumis()
+                logger.info(f"RSS: 番剧完结 | bgm_id={bgm_id} name={mainname!r}")
+                msg1_id = info.get("radio_msg1_id") or 0
+                if msg1_id:
+                    await self._update_radio_msg1(bot, radio_channel, bgm_id, bgm_data, info, msg1_id)
+                if self._admin_id:
+                    try:
+                        await bot.send_message(
+                            self._admin_id,
+                            f"🎉 番剧完结通知\n"
+                            f"《{mainname}》已更新至第 {nowep} 集，全集完结。\n"
+                            f"Bangumi：https://bgm.tv/subject/{bgm_id}"
+                        )
+                    except Exception:
+                        logger.exception(f"RSS: 发送完结私信失败 | bgm_id={bgm_id}")
+
+    async def check_all_rss_updates(
+        self, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+    ) -> None:
+        """RSS 模式：并发检查所有 active 番剧的 RSS 更新。"""
+        logger.info("开始 RSS 检查所有番剧更新...")
+        # 先处理重试队列
+        for bgm_id, info in list(self.bangumis.items()):
+            if info.get("retry_queue"):
+                await self._process_retry_queue(
+                    bgm_id, info, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+                )
+        tasks = []
+        for bgm_id, info in self.bangumis.items():
+            if not info.get("active", info.get("enabled", True)):
+                continue
+            tasks.append(
+                self.fetch_rss_updates(
+                    bgm_id, info, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+                )
+            )
+        if tasks:
+            await asyncio.gather(*tasks)
+        logger.info("RSS 检查完成")
 
     async def _check_single_bangumi_by_id(
         self,
@@ -653,9 +1000,118 @@ class BangumiService:
                 session, str(bgm_id), info, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
             )
 
+    _RETRY_DELAYS = [0, 1800, 7200]  # 立即, 30min, 2h（秒）
+    _RETRY_MAX = 3
+
+    def _enqueue_retry(self, bgm_id: str, magnet: str, title: str) -> None:
+        """将失败任务加入重试队列。"""
+        entry = self.bangumis.get(str(bgm_id))
+        if not entry:
+            return
+        queue: list = entry.setdefault("retry_queue", [])
+        # 避免同一 magnet 重复入队
+        for item in queue:
+            if item.get("magnet") == magnet:
+                logger.debug(f"重试队列已有该 magnet，跳过 | bgm_id={bgm_id} title={title!r}")
+                return
+        from datetime import datetime as _dt
+        queue.append({
+            "magnet": magnet,
+            "title": title,
+            "retries": 0,
+            "next_retry_at": _dt.now().isoformat(),
+        })
+        self._save_bangumis()
+        logger.warning(f"下载失败，已加入重试队列 | bgm_id={bgm_id} title={title!r}")
+
+    async def _process_retry_queue(
+        self, bgm_id: str, entry: dict,
+        qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+    ) -> None:
+        """处理单个番剧的重试队列。"""
+        queue: list = entry.get("retry_queue") or []
+        if not queue:
+            return
+        from datetime import datetime as _dt
+        now = _dt.now()
+        keep = []
+        for item in queue:
+            retries = int(item.get("retries", 0))
+            next_retry_str = item.get("next_retry_at") or ""
+            try:
+                next_retry = _dt.fromisoformat(next_retry_str)
+            except Exception:
+                next_retry = now
+            if now < next_retry:
+                keep.append(item)  # 还没到重试时间
+                continue
+            if retries >= self._RETRY_MAX:
+                logger.error(
+                    f"重试次数已达上限，放弃 | bgm_id={bgm_id} "
+                    f"title={item.get('title')!r} retries={retries}"
+                )
+                if self._admin_id:
+                    try:
+                        await bot.send_message(
+                            self._admin_id,
+                            f"⚠️ 下载重试失败（已放弃）\n"
+                            f"番剧：{entry.get('mainname','?')}（bgm_id={bgm_id}）\n"
+                            f"标题：{item.get('title','')}\n"
+                            f"已重试 {retries} 次，不再重试。"
+                        )
+                    except Exception:
+                        logger.exception("发送放弃通知失败")
+                continue  # 丢弃该任务
+            # 执行重试
+            magnet = item.get("magnet") or ""
+            title = item.get("title") or ""
+            logger.info(f"开始重试下载 | bgm_id={bgm_id} title={title!r} attempt={retries+1}")
+            ok = False
+            try:
+                match = re.search(r"btih:([0-9a-fA-F]{40,64})", magnet, re.IGNORECASE)
+                if not match:
+                    logger.error(f"重试队列磁力链接无效 | magnet={magnet[:60]}")
+                    continue
+                torrent_hash = match.group(1).upper()
+                use_pikpak = bool(entry.get("pikpak_enabled")) and pikpak_service is not None
+                if use_pikpak:
+                    task_id, file_id = await pikpak_service.offline_download(magnet)
+                    if task_id:
+                        dl_ok, file_id = await pikpak_service.wait_for_completion(task_id)
+                        ok = dl_ok and bool(file_id)
+                    if not ok:
+                        logger.warning(f"重试 PikPak 失败 | bgm_id={bgm_id} attempt={retries+1}")
+                if not use_pikpak and qbittorrent_service:
+                    qbittorrent_service.add_torrent(magnet)
+                    dl_ok, _fp, _fn = await self._wait_for_download(torrent_hash, qbittorrent_service)
+                    ok = dl_ok
+                    if not ok:
+                        logger.warning(f"重试 qBT 下载失败 | bgm_id={bgm_id} attempt={retries+1}")
+            except Exception:
+                logger.exception(f"重试下载异常 | bgm_id={bgm_id} title={title!r} attempt={retries+1}")
+            if ok:
+                logger.info(f"重试成功 | bgm_id={bgm_id} title={title!r} attempt={retries+1}")
+                # 不 append keep，相当于从队列移除
+            else:
+                retries += 1
+                delay = self._RETRY_DELAYS[min(retries, len(self._RETRY_DELAYS)-1)]
+                from datetime import datetime as _dt2, timedelta
+                next_t = _dt2.now() + timedelta(seconds=delay)
+                item["retries"] = retries
+                item["next_retry_at"] = next_t.isoformat()
+                keep.append(item)
+        entry["retry_queue"] = keep
+        self._save_bangumis()
+
     async def check_all_updates(self, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel) -> None:
-        """并发检查所有番剧的更新。"""
+        """并发检查所有番剧的更新（先处理重试队列，再检查新集）。"""
         logger.info("开始检查所有番剧更新...")
+        # 先处理重试队列
+        for bgm_id, info in list(self.bangumis.items()):
+            if info.get("retry_queue"):
+                await self._process_retry_queue(
+                    bgm_id, info, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+                )
         async with aiohttp.ClientSession() as session:
             tasks = []
             for bgm_id, info in self.bangumis.items():
@@ -994,12 +1450,21 @@ class BangumiService:
             for t in bgm_tags if t
         )
 
+        # 评分行（每次更新时同步）
+        rating_line = self._calc_rating_line(bgm_data.get("rating"))
+
+        # 完结标记
+        finished = bool(entry.get("finished_notified"))
+        finished_mark = " 【已完结】" if finished else ""
+
         lines = [
-            f"名称： {name_tags}",
+            f"名称： {name_tags}{finished_mark}",
             f"季度： {season_text}",
         ]
         if tag_line:
             lines.append(f"标签： {tag_line}")
+        if rating_line:
+            lines.append(rating_line)
         if summary:
             # 折叠简介
             safe_summary = summary.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

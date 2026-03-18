@@ -38,6 +38,8 @@ RADIO_CHANNEL = config["radio_channel"]
 FILE_CHANNEL = config["file_channel"]
 BGM_ACCESS_TOKEN = (config.get("bgm_access_token") or os.environ.get("BGM_ACCESS_TOKEN") or "").strip()
 CHECK_INTERVAL_SECONDS = int(config.get("check_interval_seconds", 600))
+USE_RSS = bool(config.get("use_rss", False))
+RSS_INTERVAL_SECONDS = int(config.get("rss_interval_seconds", 300))
 ADMIN_ID = int(config.get("admin_id") or 0)
 QBITTORRENT_HOST = config["qbt_host"]
 QBITTORRENT_USERNAME = config["qbt_username"]
@@ -57,6 +59,7 @@ bangumi_service = BangumiService(
     upload_timeout=UPLOAD_TIMEOUT,
     qbt_poll_interval=QBT_POLL_INTERVAL,
     qbt_poll_timeout=QBT_POLL_TIMEOUT,
+    admin_id=ADMIN_ID,
 )
 
 qbittorrent_service = None
@@ -67,15 +70,16 @@ except Exception:
     logger.exception(f"QBittorrent 初始化失败，将跳过自动加种 | host={QBITTORRENT_HOST}")
 
 pikpak_service = None
-if PIKPAK_USERNAME and PIKPAK_PASSWORD:
-    try:
-        pikpak_service = PikPakService(PIKPAK_USERNAME, PIKPAK_PASSWORD)
+try:
+    # 即使未配置用户名/密码也初始化服务，方便通过 /pikpak_set_token 使用 Cookie/token 登录
+    pikpak_service = PikPakService(PIKPAK_USERNAME, PIKPAK_PASSWORD)
+    if PIKPAK_USERNAME and PIKPAK_PASSWORD:
         logger.info(f"PikPak 服务已初始化 | user={PIKPAK_USERNAME}")
-    except Exception:
-        pikpak_service = None
-        logger.exception("PikPak 初始化失败，将跳过 PikPak 下载")
-else:
-    logger.info("PikPak 未配置，跳过初始化")
+    else:
+        logger.info("PikPak 服务已初始化（仅 token 模式，无账密）")
+except Exception:
+    pikpak_service = None
+    logger.exception("PikPak 初始化失败，将跳过 PikPak 下载")
 
 # ==================== 初始化 Bot ====================
 try:
@@ -109,10 +113,10 @@ handlers = Handlers(
 register_commands(dp, handlers)
 
 async def periodic_check():
-    """周期性检查更新（asyncio 方式，避免 schedule 与事件循环混用导致不执行）"""
+    """周期性检查更新（轮询模式，use_rss=false 时使用）"""
     while True:
         try:
-            logger.info(f"开始周期检查 | interval={CHECK_INTERVAL_SECONDS}s qbt={'连接' if qbittorrent_service else '未连接'}")
+            logger.info(f"开始周期检查（轮询）| interval={CHECK_INTERVAL_SECONDS}s qbt={'连接' if qbittorrent_service else '未连接'}")
             await bangumi_service.check_all_updates(qbittorrent_service, pikpak_service, bot, RADIO_CHANNEL, FILE_CHANNEL)
             logger.info("周期检查完成")
         except asyncio.CancelledError:
@@ -122,9 +126,28 @@ async def periodic_check():
             logger.exception("周期检查异常，等待下次重试")
         await asyncio.sleep(CHECK_INTERVAL_SECONDS)
 
+
+async def rss_check_loop():
+    """RSS 模式周期检查（use_rss=true 时使用，默认 5 分钟间隔）"""
+    while True:
+        try:
+            logger.info(f"开始 RSS 检查 | interval={RSS_INTERVAL_SECONDS}s")
+            await bangumi_service.check_all_rss_updates(qbittorrent_service, pikpak_service, bot, RADIO_CHANNEL, FILE_CHANNEL)
+        except asyncio.CancelledError:
+            logger.info("RSS 检查任务已取消")
+            raise
+        except Exception:
+            logger.exception("RSS 检查异常，等待下次重试")
+        await asyncio.sleep(RSS_INTERVAL_SECONDS)
+
 async def main():
     logger.info("Bangumi 自动追番 Bot 启动！")
-    asyncio.create_task(periodic_check())
+    if USE_RSS:
+        logger.info(f"使用 RSS 模式 | 间隔={RSS_INTERVAL_SECONDS}s")
+        asyncio.create_task(rss_check_loop())
+    else:
+        logger.info(f"使用轮询模式 | 间隔={CHECK_INTERVAL_SECONDS}s")
+        asyncio.create_task(periodic_check())
 
     # 向管理员发送上线通知
     if ADMIN_ID:

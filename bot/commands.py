@@ -16,6 +16,14 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_stats,           Command("stats"))
     dp.message.register(handlers.cmd_backup,          Command("backup"))
     dp.message.register(handlers.cmd_logs,            Command("logs"))
+    dp.message.register(handlers.cmd_health,          Command("health"))
+    dp.message.register(handlers.cmd_reboot,          Command("reboot"))
+    dp.message.register(handlers.cmd_shutdown,        Command("shutdown"))
+    dp.message.register(handlers.cmd_refresh_tags,    Command("refresh_tags"))
+    dp.message.register(handlers.cmd_pikpak_status,   Command("pikpak_status"))
+    dp.message.register(handlers.cmd_pikpak_relogin,  Command("pikpak_relogin"))
+    dp.message.register(handlers.cmd_pikpak_set_token,Command("pikpak_set_token"))
+    dp.message.register(handlers.cmd_pikpak_help,     Command("pikpak_help"))
     # FSM 文字输入 handlers
     dp.message.register(handlers.receive_bangumi_id,  Bangumi.waiting_for_bangumi_id)
     dp.message.register(handlers.receive_mikan_id,    Bangumi.waiting_for_mikan_id)
@@ -25,5 +33,10 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.receive_sub_input,         Bangumi.waiting_for_sub_input)
     dp.message.register(handlers.receive_search_keyword,    Bangumi.waiting_for_search_keyword)
     dp.message.register(handlers.receive_mikan_id_manual,    Bangumi.waiting_for_mikan_id_manual)
+    dp.message.register(handlers.receive_pikpak_token,       Bangumi.waiting_for_pikpak_token)
     # 搜索命令
     dp.message.register(handlers.cmd_search, Command("search"))
+    # 只读番剧检索
+    dp.message.register(handlers.cmd_s,              Command("s"))
+    dp.message.register(handlers.cmd_bangumisearch,  Command("bangumisearch"))
+    dp.message.register(handlers.receive_bangumisearch_keyword, Bangumi.waiting_for_bangumisearch_keyword)

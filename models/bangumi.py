@@ -17,6 +17,10 @@ class Bangumi(StatesGroup):
     waiting_for_search_keyword = State()
     # Mikan 手动输入兜底
     waiting_for_mikan_id_manual = State()
+    # PikPak encoded_token 手动输入
+    waiting_for_pikpak_token = State()
+    # /s /bangumisearch 只读搜索
+    waiting_for_bangumisearch_keyword = State()
 
 # 番剧数据结构
 default_bangumi_data = {

@@ -105,6 +105,11 @@ class Handlers:
         dp.callback_query.register(self.cb_list_page,            F.data.startswith("list_page:"))
         dp.callback_query.register(self.cb_list_close,           F.data == "list_close")
         dp.callback_query.register(self.cb_list_action,          F.data.startswith("list_act:"))
+        # /s /bangumisearch 只读搜索
+        dp.callback_query.register(self.cb_bsearch_pick,         F.data.startswith("bsearch_pick:"))
+        dp.callback_query.register(self.cb_bsearch_page,         F.data.startswith("bsearch_page:"))
+        dp.callback_query.register(self.cb_bsearch_cancel,       F.data == "bsearch_cancel")
+        dp.callback_query.register(self.cb_bsearch_back,         F.data == "bsearch_back")
 
     def _is_admin(self, message: types.Message) -> bool:
         if not self.admin_id:
@@ -1098,6 +1103,191 @@ class Handlers:
 
         await message.answer("\n".join(lines))
 
+    # ── 自我管理：/health /reboot /shutdown /refresh_tags ───────────────────
+
+    async def cmd_health(self, message: types.Message):
+        """显示 Bot / qBittorrent / PikPak / 频道 的简单健康状态。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/health | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+
+        lines: list[str] = []
+        lines.append("Bot 状态：在线")
+        lines.append(f"Admin ID：{self.admin_id or '未限制'}")
+
+        # qBittorrent
+        if self.qbittorrent_service:
+            try:
+                torrents = self.qbittorrent_service.get_torrents()
+                count = len(torrents) if torrents is not None else 0
+                lines.append(f"qBittorrent：已连接（种子数 {count}）")
+            except Exception as e:
+                logger.exception("/health qBittorrent 检查异常")
+                lines.append(f"qBittorrent：检查失败（{e}）")
+        else:
+            lines.append("qBittorrent：未连接或初始化失败")
+
+        # PikPak
+        if self.pikpak_service:
+            if self.pikpak_service.is_available:
+                lines.append("PikPak：已登录")
+            else:
+                lines.append("PikPak：未登录 / 登录失败")
+        else:
+            lines.append("PikPak：未配置")
+
+        # 频道
+        lines.append(f"合集频道：{self.radio_channel or '未配置'}")
+        lines.append(f"文件频道：{self.file_channel or '未配置'}")
+
+        await message.answer("\n".join(lines))
+
+    async def cmd_reboot(self, message: types.Message):
+        """重启 Bot 进程（仅管理员）。"""
+        import sys, os
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/reboot | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        await message.answer("⚠️ 即将重启 Bot，本次操作可能中断当前下载/上传。")
+        # 给消息一点时间发出去
+        await asyncio.sleep(1.5)
+        os.execl(sys.executable, sys.executable, *sys.argv)
+
+    async def cmd_shutdown(self, message: types.Message):
+        """优雅关闭 Bot（仅管理员）。"""
+        import sys
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/shutdown | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        await message.answer("🛑 Bot 即将关闭，请稍后手动重新启动。")
+        await asyncio.sleep(1.0)
+        sys.exit(0)
+
+    async def cmd_refresh_tags(self, message: types.Message):
+        """重新从 bgm.tv 为所有番剧刷新 tags。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/refresh_tags | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        wait_msg = await message.answer("正在刷新所有番剧的标签（可能需要一段时间）...")
+        try:
+            ok, fail = await self.bangumi_service.refresh_bgm_tags_for_all(delay_seconds=0.7)
+            await wait_msg.edit_text(f"刷新完成：成功 {ok} 条，失败 {fail} 条。")
+        except Exception as e:
+            logger.exception("/refresh_tags 执行失败")
+            await wait_msg.edit_text(f"刷新过程中出错：{e}")
+
+    # ── PikPak 管理 ──────────────────────────────────────────────────────────
+
+    async def cmd_pikpak_status(self, message: types.Message):
+        """查看 PikPak 当前登录状态（仅管理员）。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/pikpak_status | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        svc = self.pikpak_service
+        if not svc:
+            await message.answer("PikPak：未配置（缺少 pikpak_username / pikpak_password）。")
+            return
+        if not svc.is_available:
+            await message.answer("PikPak：当前未登录或登录失败，可尝试 /pikpak_relogin 或 /pikpak_set_token。")
+            return
+        await message.answer("PikPak：已登录（token 有效）。")
+
+    async def cmd_pikpak_relogin(self, message: types.Message):
+        """强制重新登录 PikPak（仅管理员）。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/pikpak_relogin | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        svc = self.pikpak_service
+        if not svc:
+            await message.answer("PikPak：未配置。")
+            return
+        await message.answer("正在重新登录 PikPak...")
+        ok = await svc.login()
+        if ok:
+            await message.answer("PikPak 重新登录成功。")
+        else:
+            await message.answer("PikPak 重新登录失败，请检查账号密码或 encoded_token。")
+
+    async def cmd_pikpak_set_token(self, message: types.Message, state: FSMContext):
+        """手动粘贴 PikPak encoded_token 或浏览器 Cookie（仅管理员）。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/pikpak_set_token | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        if not self.pikpak_service:
+            await message.answer("PikPak：未配置 pikpak_username / pikpak_password，无法设置 token。")
+            return
+        await message.answer(
+            "请粘贴 PikPak encoded_token（或包含该字段的 Cookie 字符串），\n"
+            "通常为很长的一串 Base64 文本。\n\n"
+            "获取方式示例：\n"
+            "1. 在浏览器中登录 https://mypikpak.com 或 PikPak Web。\n"
+            "2. 打开开发者工具 → Application / 存储 / Cookies。\n"
+            "3. 找到与 PikPak 账户相关的 token/encoded_token 项，复制其完整值。\n"
+            "4. 粘贴到这里发送，或发送 /cancel 取消。"
+        )
+        await state.set_state(Bangumi.waiting_for_pikpak_token)
+
+    async def receive_pikpak_token(self, message: types.Message, state: FSMContext):
+        """FSM：接收 encoded_token 并写入 PikPakService。"""
+        uid = message.from_user.id if message.from_user else "?"
+        text = (message.text or "").strip()
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            await state.clear()
+            return
+        if text == "/cancel":
+            await message.answer("已取消。")
+            await state.clear()
+            return
+        if not text:
+            await message.answer("encoded_token 不能为空，请重新输入，或发送 /cancel 取消。")
+            return
+        svc = self.pikpak_service
+        if not svc:
+            await message.answer("PikPak：未配置。")
+            await state.clear()
+            return
+        await message.answer("正在验证 encoded_token ...")
+        ok = await svc.set_encoded_token(text)
+        if ok:
+            await message.answer("PikPak encoded_token 已保存，将优先使用 token 登录。")
+        else:
+            await message.answer("encoded_token 无效或登录失败，请检查后重试。")
+        await state.clear()
+
+    async def cmd_pikpak_help(self, message: types.Message):
+        """显示 PikPak 相关说明（仅管理员）。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/pikpak_help | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        lines = [
+            "PikPak 使用说明：",
+            "1. 在 config.local.json 中配置 pikpak_username / pikpak_password（可选）。",
+            "2. 启动 Bot 后，会优先尝试用上次保存的 encoded_token 登录；失败时再用账密登录。",
+            "3. 在番剧条目里将 pikpak_enabled 设为 true 后，将优先使用 PikPak 离线下载。",
+            "4. 下载完成后，Bot 会通过 PikPak 直链拉文件到本地再上传到 Telegram。",
+            "5. /pikpak_status 查看当前 PikPak 状态。",
+            "6. /pikpak_relogin 强制重新登录（重试 token/账密）。",
+            "7. /pikpak_set_token 可从浏览器 Cookie/其它客户端中粘贴 encoded_token，避免在配置中保存明文密码。",
+        ]
+        await message.answer("\n".join(lines))
+
     # ── /backup 数据备份 ──────────────────────────────────────────────────────
 
     async def cmd_backup(self, message: types.Message):
@@ -1508,3 +1698,165 @@ class Handlers:
                     await self._send_list_page(msg, bangumis, page=back_page)
                 else:
                     await msg.edit_text("订阅列表已清空。", reply_markup=None)
+
+    # ── /s 和 /bangumisearch 频道内番剧检索（任何人可用，只读）────────────────
+
+    async def cmd_s(self, message: types.Message, state: FSMContext):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/s | user={uid}")
+        await message.answer("请输入番剧名称关键词进行搜索：")
+        await state.set_state(Bangumi.waiting_for_bangumisearch_keyword)
+
+    async def cmd_bangumisearch(self, message: types.Message, state: FSMContext):
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/bangumisearch | user={uid}")
+        await message.answer("请输入番剧名称关键词进行搜索：")
+        await state.set_state(Bangumi.waiting_for_bangumisearch_keyword)
+
+    async def receive_bangumisearch_keyword(self, message: types.Message, state: FSMContext):
+        uid = message.from_user.id if message.from_user else "?"
+        keyword = (message.text or "").strip()
+        if not keyword:
+            await message.answer("关键词不能为空，请重新输入：")
+            return
+        logger.info(f"番剧只读搜索 | keyword={keyword!r} user={uid}")
+        await state.clear()
+        wait_msg = await message.answer(f"正在搜索「{keyword}」...")
+        results = await self.bangumi_service.search_bangumi(keyword, limit=10)
+        if not results:
+            await wait_msg.edit_text(f"未找到「{keyword}」相关番剧，请尝试其他关键词。")
+            return
+        await self._send_bsearch_results(wait_msg, results, keyword, page=0, edit=True)
+
+    async def _send_bsearch_results(
+        self, target, results: list, keyword: str, page: int = 0, edit: bool = False
+    ):
+        """只读搜索结果列表（不触发订阅流程）。"""
+        PAGE_SIZE = 5
+        total = len(results)
+        start = page * PAGE_SIZE
+        end = min(start + PAGE_SIZE, total)
+        page_results = results[start:end]
+
+        lines = [f"搜索「{keyword}」结果（{start+1}-{end}/{total}）：\n"]
+        builder = InlineKeyboardBuilder()
+        for i, r in enumerate(page_results):
+            idx = start + i
+            name = r.get("name_cn") or r.get("name") or "未知"
+            year = (r.get("air_date") or "")[:4]
+            eps = r.get("eps") or "?"
+            lines.append(f"{idx+1}. {name}（{year}，{eps}集）")
+            builder.button(
+                text=f"{idx+1}. {name[:20]}",
+                callback_data=f"bsearch_pick:{r['id']}"
+            )
+        builder.adjust(1)
+        if total > PAGE_SIZE:
+            nav = []
+            if page > 0:
+                nav.append(("◀ 上一页", f"bsearch_page:{page-1}:{keyword}"))
+            if end < total:
+                nav.append(("下一页 ▶", f"bsearch_page:{page+1}:{keyword}"))
+            for btn_text, data in nav:
+                builder.button(text=btn_text, callback_data=data)
+        builder.button(text="关闭", callback_data="bsearch_cancel")
+        builder.adjust(1)
+        text = "\n".join(lines)
+        if edit and hasattr(target, "edit_text"):
+            await target.edit_text(text, reply_markup=builder.as_markup())
+        else:
+            await target.answer(text, reply_markup=builder.as_markup())
+
+    async def cb_bsearch_pick(self, cb: types.CallbackQuery):
+        """显示番剧详情（只读，不订阅）。"""
+        bgm_id_str = (cb.data or "").split(":", 1)[1]
+        uid = cb.from_user.id if cb.from_user else "?"
+        logger.info(f"只读搜索详情 | bgm_id={bgm_id_str} user={uid}")
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("正在获取番剧详情...")
+        await cb.answer()
+        try:
+            bgm_id = int(bgm_id_str)
+        except Exception:
+            if msg:
+                await msg.edit_text("无效的番剧 ID。")
+            return
+        data = await self.bangumi_service.get_bangumi_info(bgm_id)
+        if not data:
+            if msg:
+                await msg.edit_text("获取番剧信息失败，请重试。")
+            return
+        name = data.get("name_cn") or data.get("name") or f"番剧{bgm_id}"
+        name_jp = data.get("name") or ""
+        episodes = data.get("episodes") or 0
+        air_date = data.get("air_date") or "未知"
+        weekday = data.get("weekday_cn") or ""
+        summary = _format_summary(data.get("summary") or "")
+        rating_line = self.bangumi_service._calc_rating_line(data.get("rating"))
+        image_url = data.get("image_url") or ""
+
+        text = (
+            f"<b>{name}</b>"
+            + (f"\n{name_jp}" if name_jp and name_jp != name else "")
+            + f"\n放送：{air_date}" + (f"（{weekday}）" if weekday else "")
+            + f"\n集数：{episodes or '未知'}"
+            + (f"\n{rating_line}" if rating_line else "")
+            + (f"\n\n简介：{summary[:300]}" if summary else "")
+            + f"\n\nBangumi：https://bgm.tv/subject/{bgm_id}"
+        )
+        builder = InlineKeyboardBuilder()
+        builder.button(text="◀ 返回结果", callback_data="bsearch_back")
+        builder.button(text="关闭", callback_data="bsearch_cancel")
+        builder.adjust(2)
+        try:
+            if image_url and msg:
+                await msg.answer_photo(
+                    photo=image_url,
+                    caption=text,
+                    parse_mode="HTML",
+                    reply_markup=builder.as_markup(),
+                )
+                await msg.delete()
+            elif msg:
+                await msg.edit_text(
+                    text, parse_mode="HTML",
+                    reply_markup=builder.as_markup(),
+                    disable_web_page_preview=True,
+                )
+        except Exception:
+            logger.exception(f"显示番剧详情失败 | bgm_id={bgm_id}")
+
+    async def cb_bsearch_page(self, cb: types.CallbackQuery):
+        parts = (cb.data or "").split(":", 2)
+        page = int(parts[1]) if len(parts) > 1 else 0
+        keyword = parts[2] if len(parts) > 2 else ""
+        if not keyword:
+            await cb.answer()
+            return
+        uid = cb.from_user.id if cb.from_user else "?"
+        logger.info(f"只读搜索翻页 | keyword={keyword!r} page={page} user={uid}")
+        results = await self.bangumi_service.search_bangumi(keyword, limit=10)
+        msg = _cb_message(cb)
+        await cb.answer()
+        if msg:
+            await self._send_bsearch_results(msg, results, keyword, page=page, edit=True)
+
+    async def cb_bsearch_cancel(self, cb: types.CallbackQuery):
+        await cb.answer()
+        msg = _cb_message(cb)
+        if msg:
+            try:
+                await msg.delete()
+            except Exception:
+                await msg.edit_text("已关闭。", reply_markup=None)
+
+    async def cb_bsearch_back(self, cb: types.CallbackQuery):
+        """返回搜索结果列表（无关键词缓存，提示重新搜索）。"""
+        await cb.answer()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(
+                "请使用 /s 或 /bangumisearch 重新搜索。",
+                reply_markup=None,
+            )

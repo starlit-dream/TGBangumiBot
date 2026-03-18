@@ -128,6 +128,17 @@ class Handlers:
 
     # ── /start ────────────────────────────────────────────────────────────────
 
+    async def cmd_cancel(self, message: types.Message, state: FSMContext):
+        """全局 /cancel：清除任意 FSM state，打断当前操作。"""
+        uid = message.from_user.id if message.from_user else "?"
+        current = await state.get_state()
+        if current:
+            logger.info(f"/cancel 打断操作 | state={current} user={uid}")
+            await state.clear()
+            await message.answer("已取消当前操作。")
+        else:
+            await message.answer("当前没有进行中的操作。")
+
     async def cmd_start(self, message: types.Message):
         uid = message.from_user.id if message.from_user else "?"
         logger.info(f"/start | user={uid}")

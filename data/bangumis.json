@@ -29,7 +29,13 @@
         "ep_message_ids": {},
         "episodes_cache": [],
         "episodes_cache_at": "",
-        "bgm_tags": []
+        "bgm_tags": [],
+        "subs": [
+            "喵萌奶茶屋"
+        ],
+        "finished_notified": false,
+        "retry_queue": [],
+        "subgroup_id": ""
     },
     "484623": {
         "bgmid": "484623",
@@ -61,7 +67,11 @@
         "ep_message_ids": {},
         "episodes_cache": [],
         "episodes_cache_at": "",
-        "bgm_tags": []
+        "bgm_tags": [],
+        "subs": [],
+        "finished_notified": false,
+        "retry_queue": [],
+        "subgroup_id": ""
     },
     "524707": {
         "bgmid": "524707",
@@ -282,6 +292,252 @@
                 "duration_seconds": 1420
             }
         ],
-        "episodes_cache_at": "2026-03-17"
+        "episodes_cache_at": "2026-03-17",
+        "subs": [],
+        "finished_notified": false,
+        "retry_queue": [],
+        "subgroup_id": ""
+    },
+    "475032": {
+        "bgmid": "475032",
+        "mikanid": 3673,
+        "mainname": "神椿市建设中。",
+        "nametag": [],
+        "bgm_tags": [
+            "原创",
+            "柿本広大",
+            "音乐",
+            "神椿",
+            "无法预测的命运之舞台",
+            "SMDE",
+            "花譜",
+            "奇幻"
+        ],
+        "subs": [
+            "Prejudice-Studio"
+        ],
+        "sub": "Prejudice-Studio",
+        "sublang": [
+            "CHS"
+        ],
+        "format": [
+            "MP4",
+            "H264",
+            "AAC"
+        ],
+        "extinf": [],
+        "ep": 13,
+        "epid": [],
+        "nowep": 1,
+        "active": true,
+        "last_sent_hash": "48E4832C26DC2F63C3F005B9E98E33D92EB6E6D7",
+        "added_at": "2026-03-18 15:50",
+        "sent_hashes": [
+            "48E4832C26DC2F63C3F005B9E98E33D92EB6E6D7"
+        ],
+        "radio_msg1_id": 34,
+        "radio_msg2_id": 35,
+        "ep_message_ids": {},
+        "episodes_cache": [
+            {
+                "airdate": "2025-07-03",
+                "name": "魔女の娘 -Witchling- 前篇",
+                "name_cn": "魔女之子 -Witchling- 前篇",
+                "duration": "00:23:40",
+                "desc": "全世界規模で発生した異常事態「ブラックアウト」により両親を失った森先化歩は、同じ団地に住む観統エリカによって育てられた。ブラックアウトから７年後、市内で発生している不可解な事件「Ｑ」に巻き込まれた化歩は、そこで少年「らぷらす」に出会う。",
+                "ep": 1,
+                "sort": 0,
+                "id": 1476775,
+                "subject_id": 475032,
+                "comment": 171,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-07-10",
+                "name": "魔女の娘 -Witchling- 後篇",
+                "name_cn": "魔女之子 -Witchling- 后篇",
+                "duration": "00:23:40",
+                "desc": "魔女の娘となった化歩は仲間と共に戦いの日々を過ごしていた。\r\nそんなある日、同じ「魔女の娘」である夜河世界が、未来視の能力によって神椿市に危機が迫っていることを察知する。\r\nその直後、実際に参番街にテセラクターの大群が発生する。",
+                "ep": 2,
+                "sort": 1,
+                "id": 1476776,
+                "subject_id": 475032,
+                "comment": 104,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-07-17",
+                "name": "浄化の歌 -Song of purification-",
+                "name_cn": "净化之歌 -Song of purification-",
+                "duration": "00:23:40",
+                "desc": "神椿市を護る結界装置、VALISがテセラクターによって突破される。このままでは神椿市民が全滅してしまうことを危惧した復興課長は、VALISの復旧を急ぐ。此処は新しい結界装置を受け取るために離脱。夜河世界は、かつて自分が保護されていた「ヰ世界救済教団」にテセラクターが迫っていることを未来視で察知し、単独で救出に向かう。",
+                "ep": 3,
+                "sort": 2,
+                "id": 1476777,
+                "subject_id": 475032,
+                "comment": 74,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-07-24",
+                "name": "フラグメント -Energy of will-",
+                "name_cn": "碎片 -Energy of will-",
+                "duration": "00:23:40",
+                "desc": "VALISの動力源が「魔女の素養者」と呼ばれる生きた人間であることを知った魔女の娘たち。復興課のやり方に納得できない彼女たちは、自らの存在意義を見つめなおすことになる。\r\n一方、化歩たちの様子を見て、そのもやもやを知るために意外な行動をとる復興課長だったのだが……。",
+                "ep": 4,
+                "sort": 3,
+                "id": 1476778,
+                "subject_id": 475032,
+                "comment": 53,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-07-31",
+                "name": "悪意 -Malice-",
+                "name_cn": "恶意 -Malice-",
+                "duration": "00:23:40",
+                "desc": "復興課長が失われたことで監視機能が弱まった魔女の娘たち。それでも市民を護ろうと奔走するが、Qの発生件数は増加の一途をたどる。市内では、行方不明事件に関するうわさが広まり、人々は疑心暗鬼に駆られていた。",
+                "ep": 5,
+                "sort": 4,
+                "id": 1476779,
+                "subject_id": 475032,
+                "comment": 42,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-08-07",
+                "name": "ファミリア -Familiar-",
+                "name_cn": "眷魔 -Familiar-",
+                "duration": "00:23:39",
+                "desc": "セントラル駅前で発生したＱから人々を救助した此処たち。だが、市民たちは逆に彼女たちがこの連続行方不明事件の犯人だと思い込んでしまう。街全体が敵になったと悟り、魔女の娘たちは身を隠すことを決めるのだった。",
+                "ep": 6,
+                "sort": 5,
+                "id": 1476780,
+                "subject_id": 475032,
+                "comment": 56,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1419
+            },
+            {
+                "airdate": "2025-08-14",
+                "name": "記憶の卵 -Piece of memory-",
+                "name_cn": "记忆之卵 -Piece of memory-",
+                "duration": "00:23:40",
+                "desc": "取り戻した記憶から、自分がひとつ前の神椿市からやってきたことを仲間たちに告げる此処。「フェノメノン」と呼ばれる神椿市の再生現象。くーげるが残した記憶の卵から、かつて何が起きていたのかを魔女の娘たちは知ることになる。",
+                "ep": 7,
+                "sort": 6,
+                "id": 1476781,
+                "subject_id": 475032,
+                "comment": 52,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-08-21",
+                "name": "現象 -Phenomenon-",
+                "name_cn": "现象 -Phenomenon-",
+                "duration": "00:23:40",
+                "desc": "ファミリアたちはフェノメノンで巻き戻らず、繰り返される神椿市をすべて見てきた、ということを知らされる魔女の娘たち。彼らから伝えられたのは「まくすうぇるが起こす二度目のブラックアウトは必ず7月31日に起きていた」という事実だった。",
+                "ep": 8,
+                "sort": 7,
+                "id": 1476782,
+                "subject_id": 475032,
+                "comment": 30,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-08-28",
+                "name": "ブラックアウト -Beginning of the end-",
+                "name_cn": "大黑寂 -Beginning of the end-",
+                "duration": "00:23:40",
+                "desc": "この世界はすべてが作り物。まくすうぇるの告げる衝撃の事実を知り、化歩に異変が起きる。狸眼や世界、派流、此処はそれぞれこの事実にどう向き合うのか。\r\n魔女の娘たちに動揺が広がる中、二度目のブラックアウトが迫る。",
+                "ep": 9,
+                "sort": 8,
+                "id": 1476783,
+                "subject_id": 475032,
+                "comment": 37,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-09-04",
+                "name": "欲望 -Desire-",
+                "name_cn": "欲望 -Desire-",
+                "duration": "00:23:40",
+                "desc": "二度目のブラックアウトが始まり、あぐにとあねもすは戦闘不能に。絶望的な状況に追い込まれ、派流はテセラクター化し「かるら」となった。\r\n一方、神椿市営団地で戦う此処と狸眼。らぷらすとはすたーが必死の防戦を行うが、化歩は動かない。魔女の娘の想いの力は弱まり、徐々に追い込まれていく。",
+                "ep": 10,
+                "sort": 9,
+                "id": 1476784,
+                "subject_id": 475032,
+                "comment": 40,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-09-11",
+                "name": "仮想と現実 -Artificial real-",
+                "name_cn": "虚拟与现实 -Artificial real-",
+                "duration": "00:23:40",
+                "desc": "1325巡目。神椿市は魔女の娘の歌によって滅び、第壱論理界には静寂が訪れた。まくすうぇるの狙った「魔女の娘の歌によって滅ぶこと」とは何を意味するのか。",
+                "ep": 11,
+                "sort": 10,
+                "id": 1476785,
+                "subject_id": 475032,
+                "comment": 63,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-09-18",
+                "name": "再生 -Regenerate -",
+                "name_cn": "再生 -Regenerate -",
+                "duration": "00:23:40",
+                "desc": "はじまりの魔女ソフィアの力で、「次元の狭間」へと別々に送り出された魔女の娘たち。それぞれが、これまでのこと、これからのことに向き合う。",
+                "ep": 12,
+                "sort": 11,
+                "id": 1476786,
+                "subject_id": 475032,
+                "comment": 38,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2025-09-25",
+                "name": "神椿市建設中 -Under construction-",
+                "name_cn": "神椿市建设中 -Under construction-",
+                "duration": "00:23:24",
+                "desc": "まくすうぇるは浄化され、神椿市には平和が戻った。\r\nまくすうぇるが溜め込んでいたフラグメントに魔女の娘が干渉し、人々を取り戻せたかに思えたが、復活できたのは一部の人々だった。そんな中、あぐにのちょっとした言葉から、狸眼がとあるアイデアを思いつく。",
+                "ep": 13,
+                "sort": 12,
+                "id": 1531345,
+                "subject_id": 475032,
+                "comment": 33,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1404
+            }
+        ],
+        "episodes_cache_at": "2026-03-18",
+        "finished_notified": false,
+        "retry_queue": [],
+        "subgroup_id": ""
     }
 }

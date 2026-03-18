@@ -1,7 +1,9 @@
-from aiogram.filters import Command
+from aiogram.filters import Command, StateFilter
 from models.bangumi import Bangumi
 
 def register_commands(dp, handlers):
+    # 全局 /cancel：在任意 FSM state 下均可打断操作（必须最先注册）
+    dp.message.register(handlers.cmd_cancel, Command("cancel"), StateFilter("*"))
     dp.message.register(handlers.cmd_start,    Command("start"))
     dp.message.register(handlers.cmd_add,      Command("add"))
     dp.message.register(handlers.cmd_list,     Command("list"))

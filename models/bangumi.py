@@ -27,6 +27,8 @@ class Bangumi(StatesGroup):
     waiting_for_upload_file_bgm_id = State()
     waiting_for_upload_file_ep = State()
     waiting_for_upload_file = State()
+    # 撤回单集发布
+    waiting_for_revoke_ep = State()
 
 # 番剧数据结构
 default_bangumi_data = {

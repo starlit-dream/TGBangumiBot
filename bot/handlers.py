@@ -84,6 +84,9 @@ class Handlers:
         # 手动上传单集
         dp.callback_query.register(self.cb_upload_select_bgm,    F.data.startswith("upl_bgm:"))
         dp.callback_query.register(self.cb_upload_cancel,        F.data == "upl_cancel")
+        # 撤回单集发布
+        dp.callback_query.register(self.cb_revoke_select_bgm,    F.data.startswith("rev_bgm:"))
+        dp.callback_query.register(self.cb_revoke_cancel,        F.data == "rev_cancel")
         # 字幕组爬取
         dp.callback_query.register(self.cb_setsub_select_bgm,    F.data.startswith("setsub_bgm:"))
         dp.callback_query.register(self.cb_setsub_pick,          F.data.startswith("setsub_pick:"))
@@ -913,6 +916,199 @@ class Handlers:
         except Exception:
             logger.exception(f"手动全量检查异常 | user={uid}")
             await message.answer("检查出错，详情请查看日志。")
+
+    # ── /freeze 冻结/解冻番剧自动更新 ────────────────────────────────────────
+
+    async def cmd_freeze(self, message: types.Message, state: FSMContext):
+        """切换某部番的 active 状态，冻结后不再自动检查更新。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/freeze | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            logger.warning(f"/freeze 权限不足 | user={uid}")
+            return
+
+        bangumis = self.bangumi_service.get_all_bangumis()
+        if not bangumis:
+            await message.answer("当前没有订阅。")
+            return
+
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+        builder = InlineKeyboardBuilder()
+        for bgm_id, info in bangumis.items():
+            name = info.get("mainname") or bgm_id
+            active = bool(info.get("active", True))
+            status = "✅启用" if active else "⏸冻结"
+            builder.button(
+                text=f"《{name}》 {status}",
+                callback_data=f"freeze_bgm:{bgm_id}"
+            )
+        builder.button(text="取消", callback_data="freeze_cancel")
+        builder.adjust(1)
+
+        await message.answer("请选择要冻结/解冻的番剧：", reply_markup=builder.as_markup())
+
+    async def cb_freeze_select_bgm(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 1)
+        if len(parts) < 2:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        bgm_id = parts[1]
+        bangumis = self.bangumi_service.get_all_bangumis()
+        entry = bangumis.get(bgm_id)
+        if not entry:
+            await cb.answer("番剧不存在。", show_alert=True)
+            return
+
+        active = bool(entry.get("active", True))
+        entry["active"] = not active
+        self.bangumi_service._save_bangumis()
+
+        name = entry.get("mainname") or bgm_id
+        new_status = "⏸ 已冻结（不再自动检查）" if not active else "✅ 已解冻（恢复自动检查）"
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(f"《{name}》{new_status}")
+        logger.info(f"freeze 状态切换 | bgm_id={bgm_id} name={name!r} active={not active}")
+        await cb.answer()
+
+    async def cb_freeze_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        await state.clear()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已取消。")
+        await cb.answer()
+
+    # ── /revoke_ep 撤回单条番剧发布 ─────────────────────────────────────────
+
+    async def cmd_revoke_ep(self, message: types.Message, state: FSMContext):
+        """选择番剧→输入集数→撤回该集在文件频道的消息，并更新合集频道。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/revoke_ep | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            logger.warning(f"/revoke_ep 权限不足 | user={uid}")
+            return
+
+        bangumis = self.bangumi_service.get_all_bangumis()
+        if not bangumis:
+            await message.answer("当前没有订阅。")
+            return
+
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+        builder = InlineKeyboardBuilder()
+        for bgm_id, info in bangumis.items():
+            name = info.get("mainname") or bgm_id
+            builder.button(text=f"《{name}》", callback_data=f"rev_bgm:{bgm_id}")
+        builder.button(text="取消", callback_data="rev_cancel")
+        builder.adjust(1)
+
+        await message.answer("请选择要撤回集数的番剧：", reply_markup=builder.as_markup())
+
+    async def cb_revoke_select_bgm(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 1)
+        if len(parts) < 2:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        bgm_id = parts[1]
+        bangumis = self.bangumi_service.get_all_bangumis()
+        entry = bangumis.get(bgm_id)
+        if not entry:
+            await cb.answer("番剧不存在。", show_alert=True)
+            return
+
+        await state.update_data(revoke_bgm_id=bgm_id)
+        name = entry.get("mainname") or bgm_id
+        await state.set_state(Bangumi.waiting_for_revoke_ep)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(f"已选择：《{name}》\n请输入要撤回的集数（数字）：", reply_markup=None)
+        await cb.answer()
+
+    async def cb_revoke_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        await state.clear()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("已取消。")
+        await cb.answer()
+
+    async def receive_revoke_ep(self, message: types.Message, state: FSMContext):
+        text = (message.text or "").strip()
+        uid = message.from_user.id if message.from_user else "?"
+        if text == "/cancel":
+            await message.answer("已取消。")
+            await state.clear()
+            return
+        if not text.isdigit() or int(text) <= 0:
+            await message.answer("请输入有效的正整数集数，或发送 /cancel 取消：")
+            logger.warning(f"revoke_ep 无效集数输入 | user={uid} text={text!r}")
+            return
+
+        ep = int(text)
+        data = await state.get_data()
+        bgm_id = data.get("revoke_bgm_id")
+        if not bgm_id:
+            await message.answer("状态丢失，请重新使用 /revoke_ep。")
+            await state.clear()
+            return
+
+        bangumis = self.bangumi_service.get_all_bangumis()
+        entry = bangumis.get(bgm_id)
+        if not entry:
+            await message.answer("番剧不存在，请重新使用 /revoke_ep。")
+            await state.clear()
+            return
+
+        ep_message_ids = entry.get("ep_message_ids") or {}
+        msg_id = ep_message_ids.get(str(ep))
+        if not msg_id:
+            await message.answer("该集没有记录的频道消息，可以直接在频道里手动删除。")
+            await state.clear()
+            return
+
+        # 尝试撤回文件频道中的消息
+        try:
+            await message.bot.delete_message(self.file_channel, msg_id)
+            logger.info(f"revoke_ep 删除文件频道消息成功 | bgm_id={bgm_id} ep={ep} msg_id={msg_id}")
+        except Exception:
+            logger.exception(f"revoke_ep 删除文件频道消息失败 | bgm_id={bgm_id} ep={ep} msg_id={msg_id}")
+            await message.answer("删除频道消息失败，请检查 bot 权限或手动删除。")
+
+        # 从 ep_message_ids 中移除该集
+        ep_message_ids.pop(str(ep), None)
+        self.bangumi_service._save_bangumis()
+
+        # 如果 nowep 恰好是这一集，则把 nowep 回退到最后一个仍有 ep_message_ids 的集数
+        try:
+            nowep = int(entry.get("nowep") or 0)
+        except Exception:
+            nowep = 0
+        if nowep == ep:
+            remaining_eps = sorted(int(k) for k in ep_message_ids.keys() if k.isdigit())
+            entry["nowep"] = remaining_eps[-1] if remaining_eps else 0
+            self.bangumi_service._save_bangumis()
+
+        # 更新合集频道第二条（去掉该集超链接）
+        try:
+            bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
+            episodes = await self.bangumi_service.fetch_episodes(str(bgm_id))
+            await self.bangumi_service._push_radio_channel(
+                message.bot, self.radio_channel, str(bgm_id), bgm_data, entry, episodes
+            )
+        except Exception:
+            logger.exception(f"revoke_ep 更新合集频道失败 | bgm_id={bgm_id} ep={ep}")
+
+        await message.answer("已撤回该集在文件频道的消息（若删除失败请手动检查）。")
+        logger.info(f"revoke_ep 完成 | bgm_id={bgm_id} ep={ep} msg_id={msg_id} user={uid}")
+        await state.clear()
 
     # ── /upload_ep 手动上传单集 ──────────────────────────────────────────────
 

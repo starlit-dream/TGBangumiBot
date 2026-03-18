@@ -27,6 +27,8 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_pikpak_set_token,Command("pikpak_set_token"))
     dp.message.register(handlers.cmd_pikpak_help,     Command("pikpak_help"))
     dp.message.register(handlers.cmd_upload_ep,       Command("upload_ep"))
+    dp.message.register(handlers.cmd_freeze,          Command("freeze"))
+    dp.message.register(handlers.cmd_revoke_ep,       Command("revoke_ep"))
     # FSM 文字输入 handlers
     dp.message.register(handlers.receive_bangumi_id,  Bangumi.waiting_for_bangumi_id)
     dp.message.register(handlers.receive_mikan_id,    Bangumi.waiting_for_mikan_id)
@@ -49,3 +51,4 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.receive_upload_bgm_id,         Bangumi.waiting_for_upload_file_bgm_id)
     dp.message.register(handlers.receive_upload_ep,             Bangumi.waiting_for_upload_file_ep)
     dp.message.register(handlers.receive_upload_file,           Bangumi.waiting_for_upload_file)
+    dp.message.register(handlers.receive_revoke_ep,             Bangumi.waiting_for_revoke_ep)

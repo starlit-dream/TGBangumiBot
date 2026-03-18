@@ -985,7 +985,7 @@ class Handlers:
         await state.set_state(Bangumi.waiting_for_upload_file)
         await message.answer(
             "请发送要发布的文件消息（视频/文件），不需要附加 caption。\n"
-            "注意：请在 2 分钟内发送，且仅发送一条文件消息。"
+            "如果发错了，可以再次使用 /upload_ep 重新指定。"
         )
         logger.info(f"/upload_ep 等待文件 | bgm_id={bgm_id} ep={ep} user={uid}")
 

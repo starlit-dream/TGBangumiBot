@@ -1,212 +1,190 @@
-# AGENTS.md — TGBangumiBot 开发指南
+# AGENTS.md — TGBangumiBot 开发代理指南
 
-本文件供 AI 编码代理（如 OpenCode、Cursor 等）在此仓库中操作时参考。
+本文件供 AI 编码代理在本仓库工作时遵循。目标是：理解现状、少做破坏、修改后可直接运行。
 
----
+## 项目概览
 
-## 项目概述
+- 本项目是 Telegram 自动追番 Bot。
+- 主链路：Mikan/RSS 发现更新 -> qBittorrent 或 PikPak 下载 -> 上传到 `file_channel` -> 更新 `radio_channel`。
+- 元数据主要来自 bgm.tv，订阅数据保存在 `data/bangumis.json`。
+- 入口文件是 `main.py`；命令与 FSM 在 `bot/`；核心业务逻辑在 `services/`。
 
-Telegram 自动追番 Bot。核心职责：
-- 轮询或订阅 Mikan RSS，自动发现新集种子
-- 通过 qBittorrent 或 PikPak 下载视频
-- 上传至 Telegram 文件频道（`file_channel`），同步更新合集频道（`radio_channel`）
-- 从 bgm.tv 拉取番剧元数据（评分、标签、集数等）
+## 仓库规则来源
 
----
+- 本次检查未发现 `.cursorrules`。
+- 本次检查未发现 `.cursor/rules/`。
+- 本次检查未发现 `.github/copilot-instructions.md`。
+- 若后续新增这些规则文件，应将其要求并入本文件，并以仓库内专用规则为先。
+
+## 工作原则
+
+- 先读现有实现，再修改；不要先重构再理解。
+- 1.0 前允许直接重构，但要保证主流程自洽。
+- 不要擅自删除 `config.local.json`、`data/`、`logs/`、下载缓存等运行时文件。
+- 不要提交真实配置、token、cookie、聊天 ID 截图或其它敏感信息。
+- 若修改订阅数据结构，必须补迁移逻辑，保证旧数据可读。
+- 若新增命令、FSM state、callback，必须同步检查注册和取消路径。
 
 ## 环境与启动
 
+推荐在 Windows PowerShell 或 CMD 下执行。
+
 ```bash
-# 创建虚拟环境并安装依赖
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
+```
 
-# 启动 Bot（Windows，推荐方式）
+推荐启动：
+
+```bash
 start.bat
+```
 
-# 直接启动
+直接启动：
+
+```bash
 .venv\Scripts\python main.py
 ```
 
-配置文件优先级：`config.local.json` > `config.json`。  
-**实际运行必须存在 `config.local.json`**，不提交到 git。
+配置优先级：`config.local.json` > `config.json`。
+实际运行必须存在 `config.local.json`，且不应提交到 git。
 
----
+## 构建 / 检查 / 测试命令
 
-## 构建 / 语法检查 / 测试
+本仓库当前没有 pytest、unittest、ruff、flake8、mypy 配置。
+因此主要验证方式是：安装依赖、`py_compile` 语法检查、必要时本地启动 Bot。
 
-本项目目前**无自动化测试框架**，无 pytest/unittest。  
-所有验证通过 py_compile 语法检查完成：
+安装依赖：
 
 ```bash
-# 检查单个文件
-.venv\Scripts\python -m py_compile services/bangumi_service.py && echo OK
-
-# 检查所有核心文件
-.venv\Scripts\python -m py_compile \
-  main.py \
-  bot/handlers.py \
-  bot/commands.py \
-  models/bangumi.py \
-  services/bangumi_service.py \
-  services/pikpak_service.py \
-  services/qbittorrent_service.py \
-  utils/logger.py \
-  utils/torrent_parser.py && echo OK
+.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-**每次修改后必须运行语法检查，确认输出 `OK` 再提交。**
+单文件检查：
 
-无 lint 工具配置（无 flake8/ruff/mypy config），LSP 类型报错若为误报可忽略，但语法错误必须修复。
-
----
-
-## 目录结构
-
-```
-TGBangumiBot/
-├── main.py                  # 入口：加载配置、初始化服务、启动轮询/RSS loop
-├── config.json              # 配置模板（提交到 git）
-├── config.local.json        # 实际配置（不提交，gitignore）
-├── requirements.txt
-├── start.bat                # Windows 启动脚本
-├── bot/
-│   ├── handlers.py          # 所有 Telegram handler（消息+callback）
-│   └── commands.py          # FSM state 和 command 注册
-├── services/
-│   ├── bangumi_service.py   # 核心业务：爬取/下载/推送/bgm API
-│   ├── qbittorrent_service.py
-│   └── pikpak_service.py
-├── models/
-│   └── bangumi.py           # FSM States + 默认数据结构 + EDITABLE_FIELDS
-├── utils/
-│   ├── logger.py            # loguru 配置
-│   └── torrent_parser.py    # 种子标题解析
-└── data/
-    └── bangumis.json        # 番剧订阅数据库（运行时生成）
+```bash
+.venv\Scripts\python -m py_compile services/bangumi_service.py
 ```
 
----
+核心文件检查：
 
-## 代码风格
+```bash
+.venv\Scripts\python -m py_compile main.py bot/handlers.py bot/commands.py models/bangumi.py services/bangumi_service.py services/pikpak_service.py services/qbittorrent_service.py utils/logger.py utils/torrent_parser.py
+```
 
-### 导入顺序
-1. 标准库
-2. 第三方库（aiogram、aiohttp、bs4 等）
-3. 本地模块（`from utils.logger import logger` 等）
+需要明确成功标记时：
 
-各组之间空一行，与 PEP8 一致。
+```bash
+.venv\Scripts\python -m py_compile bot/handlers.py && echo OK
+```
 
-### 类型注解
-- 函数参数和返回值**必须**加类型注解
-- 使用 Python 3.10+ 语法：`str | None`（不用 `Optional[str]`）、`list[str]`（不用 `List[str]`）
-- 复杂字典用 `dict` 而非 `Dict`
-- 服务方法参数中外部服务对象（`qbittorrent_service`、`pikpak_service`、`bot`）不注解类型（运行时可能为 None）
+运行 Bot：
 
-### 命名规范
-- 类：`PascalCase`（`BangumiService`、`QBittorrentService`）
-- 方法/函数/变量：`snake_case`
-- 私有方法：`_` 前缀（`_build_radio_msg1`、`_filter_rows_by_sub`）
-- 常量：`UPPER_SNAKE_CASE`（`CHECK_INTERVAL_SECONDS`）
-- Callback data 前缀规范：`动作:参数1:参数2`（如 `setsub_bgm:123`、`subpick:add:456:字幕组名`）
+```bash
+.venv\Scripts\python main.py
+```
 
-### 格式
-- 缩进：4 空格
-- 行宽：不强制限制，但单行不超过 120 字符为宜
-- 字符串：优先双引号，f-string 用于拼接
-- 段落分隔：用 `# ── 标题 ──────` 风格注释分隔功能块
+## 关于“单个测试”
 
----
+- 当前仓库没有自动化测试用例，因此不存在标准的“单个 pytest 测试”命令。
+- 若只验证一个改动点，请对对应 Python 文件运行 `py_compile`；这是当前最接近“单测”的方式。
+- 若改动涉及启动、配置、命令注册、FSM 或 callback，除 `py_compile` 外，建议再启动一次 Bot 观察是否立即报错。
+- 若未来引入测试框架，需在本文件补充：全量测试命令、单测命令、测试目录约定。
 
-## 错误处理规范
+## 目录速览
 
-- **所有对外 IO**（HTTP 请求、文件操作、Telegram API 调用）必须用 `try/except` 包裹
-- 预期错误用 `logger.warning()` 或 `logger.error()`，附带结构化字段：
-  ```python
-  logger.error(f"描述 | key1={val1} key2={val2!r}")
-  ```
-- 非预期异常用 `logger.exception()`（自动附加 traceback）：
-  ```python
-  logger.exception(f"操作失败 | bgm_id={bgm_id}")
-  ```
-- **不允许静默吞掉异常**（裸 `except: pass`）
-- 下载/上传失败必须调用 `self._enqueue_retry(bgm_id, magnet, title)` 入队重试
-- Telegram API 调用失败只记录 log，不抛出（避免中断整个检查周期）
+```text
+main.py                        入口，加载配置并启动轮询/RSS
+bot/handlers.py                主要消息与 callback handler
+bot/commands.py                命令与 FSM 注册
+models/bangumi.py              FSM state、默认数据结构、可编辑字段
+services/bangumi_service.py    核心业务逻辑
+services/qbittorrent_service.py
+services/pikpak_service.py
+utils/logger.py                loguru 配置
+utils/torrent_parser.py        种子标题解析
+data/bangumis.json             运行时订阅数据库
+```
 
----
+## 导入与格式规范
 
-## 日志规范
+- 导入顺序：标准库 -> 第三方库 -> 本地模块。
+- 每组导入之间空一行；不要把无关导入挤在同一组。
+- 缩进使用 4 个空格。
+- 字符串优先双引号；字符串拼接优先 f-string。
+- 行宽尽量不超过 120 字符；必要时主动拆行提升可读性。
+- 保持现有风格稳定，避免为了“好看”做无意义格式化。
+- 注释只写必要内容；优先说明“为什么”，不要复述显而易见的“做了什么”。
 
-使用 `from utils.logger import logger`（loguru）。
+示例：
 
-日志格式：`动词 + 结果 | key=value` 风格，字符串值用 `!r`：
 ```python
-logger.info(f"推送成功 | bgm_id={bgm_id} name={mainname!r} ep={nowep}/{ep_count}")
-logger.warning(f"Mikan 页面返回非 200 | mikan_id={mikan_id} status={resp.status}")
-logger.debug(f"过滤 '{label}' 无匹配，回退")
+import asyncio
+import json
+
+import aiohttp
+from aiogram import Bot
+
+from utils.logger import logger
 ```
 
-日志级别使用原则：
-- `DEBUG`：详细过滤/解析过程
-- `INFO`：正常业务流程节点
-- `WARNING`：可恢复的异常（超时/回退/跳过）
-- `ERROR`：操作失败但 Bot 继续运行
-- `CRITICAL`：启动失败（仅在 `main.py` 使用）
+## 类型与命名规范
 
----
+- 新增或修改的函数，参数与返回值尽量补全类型注解。
+- 优先使用 Python 3.10+ 写法：`str | None`、`list[str]`、`dict[str, int]`。
+- 小修时不必强行把旧代码里的 `typing.List` / `typing.Dict` 全量机械替换。
+- 与外部服务强耦合、运行时可能为 `None` 的对象，可沿用现有宽松写法。
+- 类名用 `PascalCase`；函数、方法、变量用 `snake_case`；常量用 `UPPER_SNAKE_CASE`。
+- 私有辅助函数以前缀 `_` 命名。
+- FSM state 命名统一使用 `waiting_for_xxx`。
+- callback data 前缀应短小稳定，建议格式 `action:param1:param2`。
+- 注意 Telegram callback data 上限 64 字节，包含中文或搜索词时要做长度控制。
 
-## aiogram FSM 规范
+## 错误处理与日志规范
 
-- 所有 FSM State 定义在 `models/bangumi.py` 的 `Bangumi(StatesGroup)` 类
-- State 命名：`waiting_for_xxx`
-- **全局 `/cancel`** 已注册（`StateFilter("*")`），可打断任意 FSM state，新增 state 无需单独处理 cancel
-- Handler 注册在 `bot/commands.py` 的 `register_commands()`，**全局 cancel 必须最先注册**
-- Callback data 长度不超过 64 字节（Telegram 限制），含中文字幕组名时注意截断
+- 所有对外 IO 都必须使用 `try/except`，包括 HTTP、文件、Telegram API、下载器调用。
+- 可恢复错误使用 `logger.warning()` 或 `logger.error()`；非预期异常使用 `logger.exception()`。
+- 不允许裸 `except: pass` 或静默吞错。
+- 单次失败不应拖垮整个轮询周期；能跳过则跳过，能重试则入队。
+- Telegram 发消息、编辑消息、删消息失败时，通常只记录日志，不要让主流程崩溃。
+- 日志推荐格式：`动作结果 | key=value`，便于检索。
 
----
+```python
+logger.info(f"推送成功 | bgm_id={bgm_id} ep={nowep}")
+logger.warning(f"Mikan 请求失败 | mikan_id={mikan_id} status={resp.status}")
+logger.exception(f"下载流程异常 | bgm_id={bgm_id}")
+```
 
-## 数据结构规范（bangumis.json）
+## FSM、命令与数据规范
 
-每个番剧 entry 的关键字段：
+- 所有 FSM state 定义在 `models/bangumi.py` 的 `Bangumi` 中。
+- 所有命令注册集中在 `bot/commands.py`；全局 `/cancel` 必须优先注册，并对任意 state 生效。
+- 新增命令时，要同时检查命令入口、文本输入 handler、callback handler、state 清理是否齐全。
+- 新增分页或 picker callback 时，要验证单页、首页、末页、取消四类路径。
+- `data/bangumis.json` 是核心运行时数据，不是一次性缓存。
+- 新字段必须通过迁移逻辑 `entry.setdefault(...)` 补齐，兼容旧数据。
+- 修改 `nowep`、`ep_message_ids`、`radio_msg1_id`、`radio_msg2_id` 时，要同步考虑回滚与重建逻辑。
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `bgmid` | str | bgm.tv subject ID |
-| `mikanid` | int | Mikan 番剧 ID |
-| `subs` | list[str] | 字幕组列表（多字幕组）|
-| `sub` | str | `subs[0]`，兼容旧代码 |
-| `subgroup_id` | str | Mikan 字幕组 ID（用于 RSS URL）|
-| `active` | bool | 是否参与轮询/RSS 检查 |
-| `finished_notified` | bool | 是否已发过完结通知 |
-| `retry_queue` | list | 下载失败重试队列 |
-| `radio_msg1_id` | int | radio 频道封面消息 ID |
-| `radio_msg2_id` | int | radio 频道集数列表消息 ID |
-| `ep_message_ids` | dict | `{"1": file_channel_msg_id, ...}` |
+## 业务约定
 
-新增字段必须在 `_migrate_entry()` 中用 `entry.setdefault("field", default)` 补全，保证向后兼容。
+- Mikan 相关逻辑要区分真正的 `subgroup_id` 与页面展示或发布页 id，不可混淆。
+- 新订阅默认从最小有效单集开始；旧订阅只拉取下一集，不应跨集跳跃。
+- 标题解析可结合种子标题与下载后文件名，后者通常优先级更高。
+- 对字幕、编码、分辨率匹配应宽松但可解释，避免因别名差异完全漏匹配。
+- hashtag 文本必须先做 Telegram 安全化处理。
 
----
+## 修改后最少验证要求
 
-## 频道推送规范
+- 至少对你改过的 Python 文件运行 `py_compile`。
+- 若改动跨越多个模块，运行核心文件集合的 `py_compile`。
+- 若改动启动、配置、命令注册或主流程，建议本地启动一次 Bot。
+- 若改动 callback / FSM 流程，至少手动检查注册关系与状态流转。
 
-- **file_channel**：每集一条消息，`send_video` + caption（含 hashtag）
-- **radio_channel**：
-  - msg1（封面+信息）：订阅时发一次，后续只 edit；含评分行、完结标记
-  - msg2（集数超链接列表）：每集后 edit 更新
-- 本地 Bot API Server（`bot_api_server` 配置项）绕过 50MB 上传限制
+## 提交前自检
 
----
-
-## config.json 关键字段
-
-| 字段 | 说明 | 默认值 |
-|---|---|---|
-| `bot_token` | Telegram Bot Token | 必填 |
-| `admin_id` | 管理员 Telegram user ID | 必填 |
-| `radio_channel` | 合集频道 ID（如 `-1001234567890`）| 必填 |
-| `file_channel` | 文件频道 ID | 必填 |
-| `use_rss` | 是否使用 RSS 模式替代轮询 | `false` |
-| `rss_interval_seconds` | RSS 检查间隔（秒）| `300` |
-| `check_interval_seconds` | 轮询间隔（秒，非 RSS 模式）| `600` |
-| `bot_api_server` | 本地 Bot API Server URL | 空（使用官方）|
-| `bgm_access_token` | bgm.tv API token | 空 |
+- 是否误改了 `config.local.json`、`data/`、`logs/`、下载缓存。
+- 是否新增了 state 却漏注册 handler。
+- 是否新增了 callback 却漏做长度控制或取消路径。
+- 是否有异常被吞掉。
+- 是否已运行必要的 `py_compile`。
+- 是否需要同步更新本文件中的命令或约定。

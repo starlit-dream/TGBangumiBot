@@ -1,5 +1,5 @@
 from aiogram.fsm.state import State, StatesGroup
-from typing import List, Dict, Union
+
 
 class Bangumi(StatesGroup):
     # /add
@@ -9,6 +9,7 @@ class Bangumi(StatesGroup):
     waiting_for_remove_bangumi_id = State()
     # /edit
     waiting_for_edit_value = State()
+    waiting_for_alias_manual = State()
     # /force_dl
     waiting_for_force_dl_ep = State()
     # /set_sub
@@ -29,6 +30,9 @@ class Bangumi(StatesGroup):
     waiting_for_upload_file = State()
     # 撤回单集发布
     waiting_for_revoke_ep = State()
+    # /upload_ep 格式确认阶段
+    waiting_for_upload_confirm = State()
+
 
 # 番剧数据结构
 default_bangumi_data = {
@@ -44,32 +48,35 @@ default_bangumi_data = {
     "epid": [],
     "nowep": 0,
     "active": True,
-    "prefer_res": "",          # 偏好分辨率，如 1080P/720P
-    "prefer_batch": False,     # 是否优先全集包
-    "pikpak_enabled": False,   # 是否启用 PikPak 下载
+    "prefer_res": "",  # 偏好分辨率，如 1080P/720P
+    "prefer_batch": False,  # 是否优先全集包
+    "pikpak_enabled": False,  # 是否启用 PikPak 下载
     # 频道消息记录
-    "radio_msg1_id": 0,       # 合集频道第一条消息 ID（封面+信息）
-    "radio_msg2_id": 0,       # 合集频道第二条消息 ID（集数列表）
-    "ep_message_ids": {},     # {"1": file_channel_message_id, ...}
-    "episodes_cache": [],     # bgm API 返回的集数列表缓存
+    "radio_msg1_id": 0,  # 合集频道第一条消息 ID（封面+信息）
+    "radio_msg2_id": 0,  # 合集频道第二条消息 ID（集数列表）
+    "ep_message_ids": {},  # {"1": file_channel_message_id, ...}
+    "ep_message_meta": {},  # {"1": {"message_id": 123, "kind": "caption"}, ...}
+    "episodes_cache": [],  # bgm API 返回的集数列表缓存
     "episodes_cache_at": "",  # 缓存时间戳
+    "aliases": [],  # [{"key": "Yagate Kimi ni Naru", "value": "Yagate Kimi ni Naru"}]
+    "alias_count": 0,
 }
 
 # 可编辑字段定义：字段名 -> (说明, 类型, 示例)
 EDITABLE_FIELDS: dict[str, tuple[str, str, str]] = {
-    "mainname":       ("番剧名称",                   "str",  "葬送的芙莉莲"),
-    "mikanid":        ("Mikan ID",                   "int",  "3143"),
-    "ep":             ("总集数",                     "int",  "28"),
-    "nowep":          ("已推送集数",                 "int",  "12"),
-    "sub":            ("字幕组",                     "str",  "桜都字幕组"),
-    "sublang":        ("字幕语言",                   "list", "CHS, CHT"),
-    "format":         ("格式标签",                   "list", "MP4, H264, AAC"),
-    "nametag":        ("名称标签",                   "list", "葬送的芙莉莲, Frieren"),
-    "extinf":         ("扩展信息",                   "list", "自定义标签1, 标签2"),
-    "active":         ("是否启用",                   "bool", "true 或 false"),
-    "prefer_res":     ("偏好分辨率",                 "str",  "1080P"),
-    "prefer_batch":   ("优先全集包",                 "bool", "false"),
-    "pikpak_enabled": ("启用 PikPak 下载",           "bool", "false"),
-    "last_sent_hash": ("最近推送 hash（重置进度用）", "str",  ""),
-    "sent_hashes":    ("已推送 hash 列表（清空去重）", "list", ""),
+    "mainname": ("番剧名称", "str", "葬送的芙莉莲"),
+    "mikanid": ("Mikan ID", "int", "3143"),
+    "ep": ("总集数", "int", "28"),
+    "nowep": ("已推送集数", "int", "12"),
+    "sub": ("字幕组", "str", "桜都字幕组"),
+    "sublang": ("字幕语言", "list", "CHS, CHT"),
+    "format": ("格式标签", "list", "MP4, H264, AAC"),
+    "nametag": ("名称标签", "list", "葬送的芙莉莲, Frieren"),
+    "extinf": ("扩展信息", "list", "自定义标签1, 标签2"),
+    "active": ("是否启用", "bool", "true 或 false"),
+    "prefer_res": ("偏好分辨率", "str", "1080P"),
+    "prefer_batch": ("优先全集包", "bool", "false"),
+    "pikpak_enabled": ("启用 PikPak 下载", "bool", "false"),
+    "last_sent_hash": ("最近推送 hash（重置进度用）", "str", ""),
+    "sent_hashes": ("已推送 hash 列表（清空去重）", "list", ""),
 }

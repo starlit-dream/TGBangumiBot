@@ -35,10 +35,78 @@ def _format_summary(text: str) -> str:
     return "\n".join(lines)
 
 
+def _normalize_ascii_token(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "", str(text or "")).lower()
+
+
+def _cleanup_ascii_display(text: str) -> str:
+    s = re.sub(r"[_\.]+", " ", str(text or ""))
+    s = re.sub(r"\s+", " ", s).strip(" _-.")
+    return s
+
+
+def _strip_episode_and_format_suffix(text: str) -> str:
+    return re.sub(
+        r"(\d{2,3})(?:2160p|1080p|720p|576p|480p|4K|UHD).*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip(" _-.")
+
+
+def _extract_ascii_release_parts(
+    filename: str, aliases: list[dict[str, str]] | None = None
+) -> tuple[str, str]:
+    """从原始文件名中提取 ASCII 字幕组与标题。"""
+    stem = filename.rsplit(".", 1)[0] if "." in filename else filename
+    suffix_stripped = _strip_episode_and_format_suffix(stem)
+    normalized_suffix = _normalize_ascii_token(suffix_stripped)
+
+    if aliases:
+        ranked_aliases = sorted(
+            [item for item in aliases if isinstance(item, dict)],
+            key=lambda item: len(_normalize_ascii_token(item.get("key") or "")),
+            reverse=True,
+        )
+        for item in ranked_aliases:
+            alias_key = str(item.get("key") or "").strip()
+            normalized_alias = _normalize_ascii_token(alias_key)
+            if not normalized_alias:
+                continue
+            idx = normalized_suffix.find(normalized_alias)
+            if idx < 0:
+                continue
+            title = str(item.get("value") or alias_key).strip() or alias_key
+
+            prefix_len = len(suffix_stripped)
+            candidate_prefix = suffix_stripped[:prefix_len]
+            while (
+                _normalize_ascii_token(candidate_prefix) != normalized_suffix[:idx]
+                and prefix_len > 0
+            ):
+                prefix_len -= 1
+                candidate_prefix = suffix_stripped[:prefix_len]
+            sub_group = _cleanup_ascii_display(candidate_prefix)
+            return sub_group, title
+
+    match = re.match(
+        r"^(?P<sub>[A-Za-z0-9 '&+._-]+?)(?P<title>[A-Za-z0-9 '&+._-]+)$",
+        suffix_stripped,
+        re.IGNORECASE,
+    )
+    if not match:
+        return "", ""
+    sub_group = _cleanup_ascii_display(match.group("sub"))
+    title = _cleanup_ascii_display(match.group("title"))
+    return sub_group, title
+
+
 def _parse_field_value(field: str, raw: str):
     """根据字段类型将用户输入字符串转换为对应 Python 类型。"""
     _, ftype, _ = EDITABLE_FIELDS[field]
+
     raw = raw.strip()
+
     if ftype == "int":
         if not raw.lstrip("-").isdigit():
             raise ValueError("请输入整数")
@@ -212,7 +280,15 @@ class Handlers:
         dp.callback_query.register(
             self.cb_edit_select_field, F.data.startswith("edit_field:")
         )
+        dp.callback_query.register(
+            self.cb_alias_manage, F.data.startswith("alias_manage:")
+        )
+        dp.callback_query.register(self.cb_alias_pick, F.data.startswith("alias_pick:"))
+        dp.callback_query.register(
+            self.cb_alias_action, F.data.startswith("alias_action:")
+        )
         dp.callback_query.register(self.cb_edit_cancel, F.data == "edit_cancel")
+
         # 强制下载
         dp.callback_query.register(
             self.cb_force_dl_select_bgm, F.data.startswith("fdl_bgm:")
@@ -302,6 +378,7 @@ class Handlers:
         dp.callback_query.register(
             self.cb_subpick_cancel, F.data.startswith("subpick_cancel:")
         )
+        dp.callback_query.register(self.cb_upload_confirm, F.data.startswith("upc:"))
 
     def _is_admin(self, message: types.Message) -> bool:
         if not self.admin_id:
@@ -488,7 +565,9 @@ class Handlers:
             bgm_tags=bgm_tags,
             subs=subs,
             subgroup_id=subgroup_id,
+            bgm_data=bgm_data,
         )
+
         subs_text = "、".join(subs) if subs else "未设置"
         reply_text = (
             f"订阅成功。\n"
@@ -821,8 +900,15 @@ class Handlers:
                 f"初始化合集频道主图 | bgm_id={bgm_id} name={entry.get('mainname')!r} episodes={len(episodes)}"
             )
             await self.bangumi_service._push_radio_channel(
-                bot, self.radio_channel, bgm_id, bgm_data, entry, episodes
+                bot,
+                self.radio_channel,
+                self.file_channel,
+                bgm_id,
+                bgm_data,
+                entry,
+                episodes,
             )
+
             logger.info(f"合集频道主图发送完成 | bgm_id={bgm_id}")
         except Exception:
             logger.exception(f"初始化合集频道主图失败 | bgm_id={bgm_id}")
@@ -895,7 +981,12 @@ class Handlers:
             builder.button(
                 text=f"{desc}：{cur_str}", callback_data=f"edit_field:{bgm_id}:{field}"
             )
+        alias_count = len(info.get("aliases") or [])
+        builder.button(
+            text=f"别名管理：{alias_count} 项", callback_data=f"alias_manage:{bgm_id}"
+        )
         builder.button(text="取消", callback_data="edit_cancel")
+
         builder.adjust(1)
 
         name = info.get("mainname", bgm_id)
@@ -906,7 +997,128 @@ class Handlers:
             )
         await cb.answer()
 
+    async def cb_alias_manage(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        bgm_id = (cb.data or "").split(":", 1)[1] if ":" in (cb.data or "") else ""
+        bangumis = self.bangumi_service.get_all_bangumis()
+        info = bangumis.get(bgm_id, {})
+        if not info:
+            await cb.answer("番剧不存在。", show_alert=True)
+            return
+        await state.update_data(edit_bgm_id=bgm_id)
+        aliases = info.get("aliases") or []
+        builder = InlineKeyboardBuilder()
+        for idx, item in enumerate(aliases):
+            if not isinstance(item, dict):
+                continue
+            value = str(item.get("value") or "").strip()
+
+            label = value or "（仅匹配）"
+            text = f"{idx + 1}. {label}"
+            if len(text) > 40:
+                text = text[:38] + "…"
+            builder.button(text=text, callback_data=f"alias_pick:{bgm_id}:{idx}")
+        builder.button(text="➕ 新增别名", callback_data=f"alias_action:{bgm_id}:add")
+        builder.button(text="返回", callback_data=f"edit_bgm:ad:1:{bgm_id}")
+        builder.button(text="取消", callback_data="edit_cancel")
+        builder.adjust(1)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(
+                "请选择要管理的别名：", reply_markup=builder.as_markup()
+            )
+        await cb.answer()
+
+    async def cb_alias_pick(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, idx_str = parts
+        try:
+            idx = int(idx_str)
+        except ValueError:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+        aliases = info.get("aliases") or []
+        if idx < 0 or idx >= len(aliases):
+            await cb.answer("别名不存在。", show_alert=True)
+            return
+        item = aliases[idx]
+        await state.update_data(edit_bgm_id=bgm_id, alias_index=idx)
+        key = str(item.get("key") or "").strip()
+        value = str(item.get("value") or "").strip()
+        builder = InlineKeyboardBuilder()
+        builder.button(text="修改展示值", callback_data=f"alias_action:{bgm_id}:edit")
+        builder.button(text="清空展示值", callback_data=f"alias_action:{bgm_id}:clear")
+        builder.button(text="返回列表", callback_data=f"alias_manage:{bgm_id}")
+        builder.adjust(1)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(
+                f"别名键：{key}\n当前展示：{value or '（仅匹配，不展示）'}",
+                reply_markup=builder.as_markup(),
+            )
+        await cb.answer()
+
+    async def cb_alias_action(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, action = parts
+        if action == "add":
+            await state.update_data(edit_bgm_id=bgm_id, alias_mode="add")
+            await state.set_state(Bangumi.waiting_for_alias_manual)
+            msg = _cb_message(cb)
+            if msg:
+                await msg.edit_text(
+                    "请输入新别名，格式：key 或 key => value\nvalue 留空表示仅匹配不展示。"
+                )
+            await cb.answer()
+            return
+        data = await state.get_data()
+        idx = data.get("alias_index")
+        info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+        aliases = info.get("aliases") or []
+        if not isinstance(idx, int) or idx < 0 or idx >= len(aliases):
+            await cb.answer("别名不存在。", show_alert=True)
+            return
+        if action == "clear":
+            aliases[idx]["value"] = ""
+            self.bangumi_service.update_bangumi(bgm_id, "aliases", aliases)
+            bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
+            if bgm_data:
+                await self.bangumi_service.refresh_file_channel_titles(
+                    cb.bot, self.file_channel, str(bgm_id), bgm_data, info
+                )
+            msg = _cb_message(cb)
+            if msg:
+                await msg.edit_text("已清空展示值，该别名仅参与匹配。")
+            await state.clear()
+            await cb.answer()
+            return
+        if action == "edit":
+            await state.update_data(edit_bgm_id=bgm_id, alias_mode="edit")
+            await state.set_state(Bangumi.waiting_for_alias_manual)
+            msg = _cb_message(cb)
+            if msg:
+                await msg.edit_text("请输入新的展示值，留空表示仅匹配不展示。")
+            await cb.answer()
+            return
+        await cb.answer("未知操作。", show_alert=True)
+
     async def cb_edit_page(self, cb: types.CallbackQuery, state: FSMContext):
+
         if not self._is_admin_cb(cb):
             await cb.answer("权限不足。", show_alert=True)
             return
@@ -1046,7 +1258,52 @@ class Handlers:
             await msg.edit_text("已取消。")
         await cb.answer()
 
+    async def receive_alias_manual(self, message: types.Message, state: FSMContext):
+        raw = (message.text or "").strip()
+        if raw == "/cancel":
+            await message.answer("已取消别名编辑。")
+            await state.clear()
+            return
+        data = await state.get_data()
+        bgm_id = data.get("edit_bgm_id")
+        mode = data.get("alias_mode")
+        idx = data.get("alias_index")
+        if not bgm_id or not mode:
+            await message.answer("状态丢失，请重新进入别名管理。")
+            await state.clear()
+            return
+        info = self.bangumi_service.get_all_bangumis().get(str(bgm_id), {})
+        aliases = info.get("aliases") or []
+        if mode == "add":
+            key = raw
+            value = raw
+            if "=>" in raw:
+                key, value = [part.strip() for part in raw.split("=>", 1)]
+            if not key:
+                await message.answer("key 不能为空，请重新输入。")
+                return
+            aliases.append({"key": key, "value": value})
+        elif mode == "edit":
+            if not isinstance(idx, int) or idx < 0 or idx >= len(aliases):
+                await message.answer("别名不存在，请重新进入别名管理。")
+                await state.clear()
+                return
+            aliases[idx]["value"] = raw
+        else:
+            await message.answer("未知操作。")
+            await state.clear()
+            return
+        self.bangumi_service.update_bangumi(str(bgm_id), "aliases", aliases)
+        bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
+        if bgm_data:
+            await self.bangumi_service.refresh_file_channel_titles(
+                message.bot, self.file_channel, str(bgm_id), bgm_data, info
+            )
+        await message.answer("别名已更新。")
+        await state.clear()
+
     async def receive_edit_value(self, message: types.Message, state: FSMContext):
+
         raw = (message.text or "").strip()
         uid = message.from_user.id if message.from_user else "?"
         if raw == "/cancel":
@@ -1543,8 +1800,15 @@ class Handlers:
             bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
             episodes = await self.bangumi_service.fetch_episodes(str(bgm_id))
             await self.bangumi_service._push_radio_channel(
-                message.bot, self.radio_channel, str(bgm_id), bgm_data, entry, episodes
+                message.bot,
+                self.radio_channel,
+                self.file_channel,
+                str(bgm_id),
+                bgm_data,
+                entry,
+                episodes,
             )
+
         except Exception:
             logger.exception(f"revoke_ep 更新合集频道失败 | bgm_id={bgm_id} ep={ep}")
 
@@ -1697,8 +1961,136 @@ class Handlers:
         )
         logger.info(f"/upload_ep 等待文件 | bgm_id={bgm_id} ep={ep} user={uid}")
 
+    # ── /upload_ep 文件名解析与格式确认 ────────────────────────────────────────
+
+    @staticmethod
+    def _parse_anime_filename(filename: str) -> dict:
+        """从番剧文件名解析字幕组、语言、编码、分辨率、格式等信息。
+
+        支持格式如：
+          [Sakurato] Soredemo Ayumu wa Yosetekuru [04][AVC-8bit 1080p AAC][CHS].mp4
+          [字幕组][番名][集数][分辨率][编码][语言].mkv
+        """
+        from utils.torrent_parser import parse_torrent_title
+
+        info = parse_torrent_title(filename)
+
+        # 封装格式优先从扩展名判断
+        ext = filename.rsplit(".", 1)[-1].upper() if "." in filename else ""
+        container = (
+            ext if ext in ("MP4", "MKV", "AVI", "TS") else (info.container or "")
+        )
+
+        # 构建格式标签列表（与订阅数据 format 字段相同语义）
+        fmt: list[str] = []
+        if container:
+            fmt.append(container)
+        if info.video_codec:
+            fmt.append(info.video_codec)
+        if info.audio_codec:
+            fmt.append(info.audio_codec)
+        if info.resolution:
+            fmt.append(info.resolution)
+
+        # 字幕语言
+        langs = info.langs or []
+
+        # 字幕组
+        sub_group = info.sub_group or ""
+
+        return {
+            "sub_group": sub_group,
+            "langs": langs,
+            "fmt": fmt,
+            "container": container,
+        }
+
+    @staticmethod
+    def _build_canonical_filename(
+        sub_group: str,
+        mainname: str,
+        ep: int,
+        fmt_list: list[str],
+        langs: list[str],
+        original_filename: str,
+    ) -> str:
+        """按 ASCII 字幕组常见命名重建标准文件名。
+
+        输出格式：[SubGroup][Title][EP][Resolution][Codec_Audio][Lang].ext
+        例：[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][01][1080p][x264_AAC][CHS].mp4
+        """
+
+        def _normalize_video_codec(codec: str) -> str:
+            val = (codec or "").strip().upper().replace(".", "")
+            if val in {"H264", "AVC", "X264"}:
+                return "x264"
+            if val in {"H265", "HEVC", "X265"}:
+                return "x265"
+            return codec.strip() if codec else ""
+
+        def _normalize_audio_codec(codec: str) -> str:
+            return codec.strip().upper() if codec else ""
+
+        def _normalize_resolution(resolution: str) -> str:
+            return resolution.strip() if resolution else ""
+
+        # 扩展名：从原始文件名取，fallback mp4
+        ext = (
+            original_filename.rsplit(".", 1)[-1].lower()
+            if "." in original_filename
+            else "mp4"
+        )
+
+        container = ext.upper()
+        resolution_tag = ""
+        tech_parts: list[str] = []
+        seen: set[str] = set()
+
+        for raw in fmt_list:
+            item = (raw or "").strip()
+            if not item:
+                continue
+            upper = item.upper()
+            if upper == container:
+                continue
+            if upper in {"1080P", "720P", "480P", "576P", "4K", "2160P", "UHD"}:
+                if not resolution_tag:
+                    resolution_tag = _normalize_resolution(item.replace("2160p", "4K"))
+                continue
+
+            normalized = _normalize_video_codec(item)
+            if normalized == item or not normalized:
+                normalized = _normalize_audio_codec(item)
+            key = normalized.upper()
+            if key and key not in seen:
+                seen.add(key)
+                tech_parts.append(normalized)
+
+        tech_tag = "_".join(tech_parts) if tech_parts else ""
+
+        # 集数：零填充到两位
+        ep_str = f"{ep:02d}"
+
+        # 语言标签
+        lang_tag = "+".join(langs) if langs else ""
+
+        parts: list[str] = []
+        if sub_group:
+            parts.append(f"[{sub_group}]")
+        if mainname:
+            parts.append(f"[{mainname}]")
+        parts.append(f"[{ep_str}]")
+        if resolution_tag:
+            parts.append(f"[{resolution_tag}]")
+        if tech_tag:
+            parts.append(f"[{tech_tag}]")
+        if lang_tag:
+            parts.append(f"[{lang_tag}]")
+
+        return "".join(parts) + f".{ext}"
+
     async def receive_upload_file(self, message: types.Message, state: FSMContext):
-        """接收管理员手动上传的文件，并转发到频道。"""
+        """接收管理员手动上传的文件，解析文件名并展示格式确认界面。"""
         uid = message.from_user.id if message.from_user else "?"
         if not self._is_admin(message):
             await message.answer("权限不足。")
@@ -1722,59 +2114,146 @@ class Handlers:
             await state.clear()
             return
 
-        bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
-        if not bgm_data:
-            await message.answer("获取番剧信息失败，请稍后重试。")
-            logger.error(f"upload_ep 获取番剧信息失败 | bgm_id={bgm_id} user={uid}")
-            await state.clear()
-            return
-
-        # 从消息中获取 file_id
+        # 从消息中获取文件信息
         file_id = None
         filename = ""
+        upload_as_document = False
         if message.video:
             file_id = message.video.file_id
             filename = message.video.file_name or f"ep{ep}.mp4"
         elif message.document:
             file_id = message.document.file_id
             filename = message.document.file_name or f"ep{ep}"
+            upload_as_document = True
         else:
             await message.answer("请发送视频或文件消息。")
             logger.warning(f"upload_ep 收到非文件类型消息 | user={uid}")
             return
 
-        mainname = (
-            entry.get("mainname")
-            or bgm_data.get("name_cn")
-            or bgm_data.get("name")
-            or ""
+        # 解析文件名，生成格式候选
+        parsed = self._parse_anime_filename(filename)
+        entry_subs = entry.get("subs") or ([entry["sub"]] if entry.get("sub") else [])
+        entry_sub = entry_subs[0] if entry_subs else ""
+        entry_langs = entry.get("sublang") or ["CHS"]
+        entry_fmt = entry.get("format") or ["MP4", "H264", "AAC"]
+
+        # 候选方案：解析自文件名 vs 订阅记录默认值
+        parsed_sub = parsed["sub_group"] or entry_sub
+        parsed_langs = parsed["langs"] if parsed["langs"] else entry_langs
+        parsed_fmt = parsed["fmt"] if parsed["fmt"] else entry_fmt
+
+        # 将解析结果与订阅默认值作为两个候选；若完全相同则只展示一个
+        opt_parsed_langs = "/".join(parsed_langs)
+        opt_entry_langs = "/".join(entry_langs)
+        opt_parsed_fmt = "/".join(parsed_fmt)
+        opt_entry_fmt = "/".join(entry_fmt)
+
+        # 保存到 FSM state 供后续确认 handler 使用
+        await state.update_data(
+            upload_file_id=file_id,
+            upload_filename=filename,
+            upload_as_document=upload_as_document,
+            upload_parsed_sub=parsed_sub,
+            upload_parsed_langs=parsed_langs,
+            upload_parsed_fmt=parsed_fmt,
+            upload_entry_sub=entry_sub,
+            upload_entry_langs=entry_langs,
+            upload_entry_fmt=entry_fmt,
         )
-        nametag = entry.get("nametag") or []
-        subs_list = entry.get("subs") or ([entry["sub"]] if entry.get("sub") else [])
-        sub = subs_list[0] if subs_list else ""
-        sublang = entry.get("sublang") or ["CHS"]
-        fmt_list = entry.get("format") or ["MP4", "H264", "AAC"]
+        await state.set_state(Bangumi.waiting_for_upload_confirm)
+
+        # 构造确认键盘
+        builder = InlineKeyboardBuilder()
+
+        # 选项 A：使用文件名解析结果
+        label_a_parts = []
+        if parsed_sub and parsed_sub != entry_sub:
+            label_a_parts.append(f"字幕组:{parsed_sub}")
+        if opt_parsed_langs != opt_entry_langs:
+            label_a_parts.append(f"语言:{opt_parsed_langs}")
+        if opt_parsed_fmt != opt_entry_fmt:
+            label_a_parts.append(f"格式:{opt_parsed_fmt}")
+
+        if label_a_parts:
+            label_a = "📄 用解析结果（" + "、".join(label_a_parts) + "）"
+        else:
+            label_a = "📄 用解析结果（与订阅设置相同）"
+
+        label_b = f"📋 用订阅设置（语言:{opt_entry_langs} 格式:{opt_entry_fmt}）"
+
+        # callback_data 长度限制 64 字节；选项编码为 "upc:a" / "upc:b"
+        builder.button(text=label_a[:60], callback_data="upc:a")
+        if (
+            opt_parsed_langs != opt_entry_langs
+            or opt_parsed_fmt != opt_entry_fmt
+            or parsed_sub != entry_sub
+        ):
+            builder.button(text=label_b[:60], callback_data="upc:b")
+        builder.button(text="取消", callback_data="upc:cancel")
+        builder.adjust(1)
+
+        preview_lines = [
+            f"文件名：<code>{filename}</code>",
+            "",
+            "解析结果：",
+            f"  字幕组：{parsed_sub or '（未识别）'}",
+            f"  语言：{opt_parsed_langs or '（未识别）'}",
+            f"  格式：{opt_parsed_fmt or '（未识别）'}",
+            "",
+            "订阅默认值：",
+            f"  字幕组：{entry_sub or '（未设置）'}",
+            f"  语言：{opt_entry_langs}",
+            f"  格式：{opt_entry_fmt}",
+            "",
+            "请选择发布时使用哪套信息：",
+        ]
+        await message.answer(
+            "\n".join(preview_lines),
+            parse_mode="HTML",
+            reply_markup=builder.as_markup(),
+        )
+        logger.info(
+            f"upload_ep 等待格式确认 | bgm_id={bgm_id} ep={ep} filename={filename!r} user={uid}"
+        )
+
+    async def _do_upload_to_channel(
+        self,
+        bot,
+        bgm_id: str,
+        ep: int,
+        file_id: str,
+        filename: str,
+        upload_as_document: bool,
+        sub: str,
+        sublang: list[str],
+        fmt_list: list[str],
+        entry: dict,
+        bgm_data: dict,
+        uid,
+    ) -> None:
+        """执行实际上传到文件频道并更新合集频道。"""
+        aliases_raw = entry.get("aliases") or bgm_data.get("aliases") or []
+        aliases = aliases_raw if isinstance(aliases_raw, list) else []
+        parsed_sub_group, parsed_name = _extract_ascii_release_parts(filename, aliases)
+
+        mainname = parsed_name or bgm_data.get("name") or entry.get("mainname") or ""
+
         year = (bgm_data.get("air_date") or "").split("-")[0]
+
         season = bgm_data.get("season") or ""
         season_text = f"#{year}年{season}季" if year and season else ""
         ep_count = entry.get("ep") or bgm_data.get("episodes") or 0
 
-        # 构造与自动推送相同风格的 caption
-        name_tag_parts: list[str] = []
-        main_token = _make_hashtag_token(mainname)
-        if main_token:
-            name_tag_parts.append(f"#{main_token}")
-        for t in nametag:
-            tok = _make_hashtag_token(t)
-            if tok:
-                name_tag_parts.append(f"#{tok}")
-        name_tags = " ".join(name_tag_parts)
+        name_tags = self.bangumi_service._build_name_tags(bgm_data, entry)
 
         sub_token = _make_hashtag_token(sub) if sub else ""
         sub_tag = f"#{sub_token}" if sub_token else ""
         lang_tags = " ".join(
-            f"#{_make_hashtag_token(l)}" for l in sublang if _make_hashtag_token(l)
+            f"#{_make_hashtag_token(lang)}"
+            for lang in sublang
+            if _make_hashtag_token(lang)
         )
+
         fmt_tags = " ".join(
             f"#{_make_hashtag_token(f)}" for f in fmt_list if _make_hashtag_token(f)
         )
@@ -1787,6 +2266,19 @@ class Handlers:
                 tag_tokens.append(f"#{tok}")
         tag_line = " ".join(tag_tokens)
 
+        if not self.file_channel:
+            logger.warning(f"upload_ep 文件频道未配置 | bgm_id={bgm_id} user={uid}")
+            return
+
+        canonical_filename = self._build_canonical_filename(
+            sub_group=parsed_sub_group or sub,
+            mainname=mainname,
+            ep=int(ep),
+            fmt_list=fmt_list,
+            langs=sublang,
+            original_filename=filename,
+        )
+
         caption = (
             f"名称： {name_tags}\n"
             f"集数：{ep}{fin_tag}\n"
@@ -1796,42 +2288,51 @@ class Handlers:
             f"格式： {fmt_tags}\n"
             + (f"标签： {tag_line}\n" if tag_line else "")
             + f"Bangumi：https://bgm.tv/subject/{bgm_id}\n"
-            f"原始名称：{filename}"
+            f"原始名称：{canonical_filename}"
         )
 
-        # 利用 file_id 直接转发到文件频道
-        if not self.file_channel:
-            await message.answer("文件频道未配置，无法发布。")
-            logger.warning(f"upload_ep 文件频道未配置 | bgm_id={bgm_id} user={uid}")
-            await state.clear()
-            return
+        # 仅在 caption 最后一行展示重建后的标准名，不改 Telegram 媒体对象本身文件名
+
+        logger.info(
+            f"upload_ep 重建文件名 | original={filename!r} canonical={canonical_filename!r}"
+        )
 
         try:
-            if message.video:
-                sent = await message.bot.send_video(
+            if upload_as_document:
+                # 文档类型直接复用 Telegram file_id，标准名仅展示在 caption 中
+                sent = await bot.send_document(
+                    self.file_channel,
+                    document=file_id,
+                    caption=caption,
+                )
+            else:
+                # 视频类型也直接复用 Telegram file_id，避免重复下载和上传
+                sent = await bot.send_video(
                     self.file_channel,
                     video=file_id,
                     caption=caption,
                     supports_streaming=True,
                 )
-            else:
-                sent = await message.bot.send_document(
-                    self.file_channel,
-                    document=file_id,
-                    caption=caption,
-                )
         except Exception:
             logger.exception(f"upload_ep 发布到文件频道失败 | bgm_id={bgm_id} ep={ep}")
-            await message.answer("发布到文件频道失败，请查看日志。")
-            await state.clear()
             return
 
-        # 更新 ep_message_ids，方便 /remove 和合集频道跳转
         ep_message_ids = entry.setdefault("ep_message_ids", {})
         ep_message_ids[str(ep)] = sent.message_id
+        ep_meta = entry.setdefault("ep_message_meta", {})
+        ep_meta[str(ep)] = {
+            "message_id": sent.message_id,
+            "kind": "caption",
+            "fin_tag": fin_tag,
+            "sub_tag": sub_tag,
+            "lang_tags": lang_tags,
+            "season_text": season_text,
+            "fmt_tags": fmt_tags,
+            "tag_line": tag_line,
+            "original_name": canonical_filename,
+        }
         self.bangumi_service._save_bangumis()
 
-        # 更新 nowep（若此集是新的最高集数）
         try:
             nowep = int(entry.get("nowep") or 0)
         except Exception:
@@ -1840,21 +2341,119 @@ class Handlers:
             entry["nowep"] = int(ep)
             self.bangumi_service._save_bangumis()
 
-        # 更新合集频道
         try:
             episodes = await self.bangumi_service.fetch_episodes(str(bgm_id))
             await self.bangumi_service._push_radio_channel(
-                message.bot, self.radio_channel, str(bgm_id), bgm_data, entry, episodes
+                bot,
+                self.radio_channel,
+                self.file_channel,
+                str(bgm_id),
+                bgm_data,
+                entry,
+                episodes,
             )
         except Exception:
             logger.exception(f"upload_ep 更新合集频道失败 | bgm_id={bgm_id} ep={ep}")
 
-        await message.answer("已发布到文件频道。")
         logger.info(
             f"upload_ep 完成 | bgm_id={bgm_id} ep={ep} file_id={file_id} "
             f"msg_id={sent.message_id} user={uid}"
         )
+
+    async def cb_upload_confirm(self, cb: types.CallbackQuery, state: FSMContext):
+        """处理格式确认键盘的选择（upc:a / upc:b / upc:cancel）。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+
+        choice = (cb.data or "").split(":", 1)[1] if ":" in (cb.data or "") else ""
+        uid = cb.from_user.id if cb.from_user else "?"
+
+        if choice == "cancel":
+            await state.clear()
+            msg = _cb_message(cb)
+            if msg:
+                await msg.edit_text("已取消上传。", reply_markup=None)
+            await cb.answer()
+            return
+
+        data = await state.get_data()
+        bgm_id = data.get("upload_bgm_id")
+        ep = data.get("upload_ep")
+        file_id = data.get("upload_file_id")
+        filename = data.get("upload_filename", "")
+        upload_as_document = data.get("upload_as_document", False)
+
+        if not bgm_id or not ep or not file_id:
+            await cb.answer("状态丢失，请重新使用 /upload_ep。", show_alert=True)
+            await state.clear()
+            return
+
+        entry = self.bangumi_service.get_all_bangumis().get(str(bgm_id), {})
+        if not entry:
+            await cb.answer("番剧不存在。", show_alert=True)
+            await state.clear()
+            return
+
+        bgm_data = await self.bangumi_service.get_bangumi_info(str(bgm_id))
+        if not bgm_data:
+            await cb.answer("获取番剧信息失败。", show_alert=True)
+            await state.clear()
+            return
+        aliases_changed = self.bangumi_service.sync_aliases_from_bgm(entry, bgm_data)
+        if aliases_changed:
+            self.bangumi_service._save_bangumis()
+            try:
+                await self.bangumi_service.refresh_file_channel_titles(
+                    cb.bot, self.file_channel, str(bgm_id), bgm_data, entry
+                )
+            except Exception:
+                logger.exception(f"upload_ep 回刷文件频道标题失败 | bgm_id={bgm_id}")
+
+        if choice == "a":
+            # 使用文件名解析结果
+            sub = data.get("upload_parsed_sub") or ""
+            sublang = data.get("upload_parsed_langs") or ["CHS"]
+            fmt_list = data.get("upload_parsed_fmt") or ["MP4", "H264", "AAC"]
+        else:
+            # 使用订阅默认值
+            sub = data.get("upload_entry_sub") or ""
+            sublang = data.get("upload_entry_langs") or ["CHS"]
+            fmt_list = data.get("upload_entry_fmt") or ["MP4", "H264", "AAC"]
+
         await state.clear()
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text("正在上传到文件频道，请稍候...", reply_markup=None)
+        await cb.answer()
+
+        bot = cb.bot
+        if bot is None:
+            logger.error(
+                f"upload_ep cb Bot 实例不可用 | bgm_id={bgm_id} ep={ep} user={uid}"
+            )
+            return
+
+        await self._do_upload_to_channel(
+            bot,
+            str(bgm_id),
+            int(ep),
+            file_id,
+            filename,
+            upload_as_document,
+            sub,
+            sublang,
+            fmt_list,
+            entry,
+            bgm_data,
+            uid,
+        )
+
+        if msg:
+            try:
+                await msg.edit_text("已发布到文件频道。")
+            except Exception:
+                pass
 
     # ── /force_dl 强制下载指定集 ───────────────────────────────────────────────
 
@@ -1986,10 +2585,13 @@ class Handlers:
             return
 
         await state.update_data(fdl_ep=ep)
-        await state.clear()
+        mikan_id = data.get("fdl_mikan_id")
+        if not mikan_id:
+            info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+            await state.clear()
 
         info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
-        mikan_id = info.get("mikanid") or info.get("mikan_id")
+
         name = info.get("mainname", bgm_id)
         logger.info(
             f"force_dl 爬取字幕组 | bgm_id={bgm_id} name={name!r} ep={ep} mikan_id={mikan_id} user={uid}"
@@ -2139,7 +2741,6 @@ class Handlers:
             await cb.answer("番剧不存在。", show_alert=True)
             return
         name = info.get("mainname", bgm_id)
-        mikan_id = info.get("mikanid") or info.get("mikan_id")
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text(
@@ -2522,7 +3123,8 @@ class Handlers:
 
     async def cmd_reboot(self, message: types.Message):
         """重启 Bot 进程（仅管理员）。"""
-        import sys, os
+        import os
+        import sys
 
         uid = message.from_user.id if message.from_user else "?"
         logger.info(f"/reboot | user={uid}")
@@ -2631,7 +3233,6 @@ class Handlers:
 
     async def receive_pikpak_token(self, message: types.Message, state: FSMContext):
         """FSM：接收 encoded_token 并写入 PikPakService。"""
-        uid = message.from_user.id if message.from_user else "?"
         text = (message.text or "").strip()
         if not self._is_admin(message):
             await message.answer("权限不足。")

@@ -134,6 +134,25 @@ def _infobox_to_map(infobox: Any) -> dict[str, str]:
     return out
 
 
+def _normalize_alias_key(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "").strip())
+
+
+def _build_alias_items(raw_aliases: list[str]) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for alias in raw_aliases:
+        key = _normalize_alias_key(alias)
+        if not key:
+            continue
+        norm = key.casefold()
+        if norm in seen:
+            continue
+        seen.add(norm)
+        items.append({"key": key, "value": key})
+    return items
+
+
 class BangumiService:
     def __init__(
         self,
@@ -262,8 +281,8 @@ class BangumiService:
                 or ""
             )
 
-        # 别名列表（来自 infobox 中的 "别名" 项），用于搜索 keyword（如 watanare / murimuri）
-        aliases: list[str] = []
+        # 别名列表（来自 infobox 中的 "别名" 项），用于搜索和展示
+        aliases_raw: list[str] = []
         for item in infobox_raw:
             if not isinstance(item, dict):
                 continue
@@ -278,16 +297,15 @@ class BangumiService:
                     else:
                         name = str(v or "").strip()
                     if name:
-                        aliases.append(name)
+                        aliases_raw.append(name)
             else:
                 s = _infobox_value_to_str(val)
                 for token in re.split(r"[、，,;/]", s):
                     token = str(token or "").strip()
                     if token:
-                        aliases.append(token)
+                        aliases_raw.append(token)
 
-        # 只保留包含英文字符的别名（避免整句中文）
-        aliases = [a for a in aliases if re.search(r"[A-Za-z]", a)]
+        aliases = _build_alias_items(aliases_raw)
 
         return {
             "id": subject_id,
@@ -305,6 +323,7 @@ class BangumiService:
             "type": data.get("type"),
             "tags": data.get("tags", []),
             "aliases": aliases,
+            "alias_count": len(aliases),
         }
 
     def _migrate_entry(self, entry: dict) -> dict:
@@ -338,9 +357,34 @@ class BangumiService:
         entry.setdefault("radio_msg1_id", 0)
         entry.setdefault("radio_msg2_id", 0)
         entry.setdefault("ep_message_ids", {})
+        entry.setdefault("ep_message_meta", {})
         entry.setdefault("episodes_cache", [])
         entry.setdefault("episodes_cache_at", "")
         entry.setdefault("bgm_tags", [])  # 来自 bgm.tv 的 tag 列表（字符串）
+        aliases = entry.get("aliases") or []
+        if isinstance(aliases, list):
+            migrated_aliases: list[dict[str, str]] = []
+            seen_alias_keys: set[str] = set()
+            for item in aliases:
+                if isinstance(item, dict):
+                    key = _normalize_alias_key(item.get("key") or "")
+                    value = str(item.get("value") or "")
+                else:
+                    key = _normalize_alias_key(item)
+                    value = key
+                if not key:
+                    continue
+                norm = key.casefold()
+                if norm in seen_alias_keys:
+                    continue
+                seen_alias_keys.add(norm)
+                migrated_aliases.append({"key": key, "value": value})
+            entry["aliases"] = migrated_aliases
+        else:
+            entry["aliases"] = []
+        alias_count = entry.get("alias_count")
+        if not isinstance(alias_count, int) or alias_count < len(entry["aliases"]):
+            entry["alias_count"] = len(entry["aliases"])
         entry.setdefault("finished_notified", False)  # 是否已发过完结通知
         entry.setdefault("retry_queue", [])  # 下载失败重试队列
         entry.setdefault("subgroup_id", "")  # Mikan 字幕组 ID（用于 RSS）
@@ -471,6 +515,7 @@ class BangumiService:
         ep: int | None = None,
         bgm_tags: list[str] | None = None,
         subgroup_id: str | None = None,
+        bgm_data: dict | None = None,
     ) -> None:
         """添加番剧到列表（持久化到 data/bangumis.json）。"""
         try:
@@ -493,12 +538,19 @@ class BangumiService:
             subs = [(sub or "").strip()] if (sub or "").strip() else []
         subs = [s.strip() for s in subs if s.strip()]
 
+        bgm_info = bgm_data or {}
+        aliases = bgm_info.get("aliases") or []
+        alias_count = bgm_info.get("alias_count")
+        if not isinstance(alias_count, int):
+            alias_count = len(aliases) if isinstance(aliases, list) else 0
         new_entry = {
             "bgmid": bgm_id_str,
             "mikanid": mikan_id_int,
             "mainname": (mainname or f"番剧{bgm_id_str}").strip(),
             "nametag": nametag or [],
             "bgm_tags": bgm_tags or [],
+            "aliases": aliases if isinstance(aliases, list) else [],
+            "alias_count": alias_count,
             "subs": subs,
             "sub": subs[0] if subs else "",
             "sublang": sublang or ["CHS"],
@@ -557,6 +609,104 @@ class BangumiService:
         logger.info(f"更新番剧 {key} 字段 {field} = {value!r}")
         return True
 
+    @staticmethod
+    def _name_priority_list(bgm_data: dict, entry: dict) -> list[str]:
+        names: list[str] = []
+        for raw in [bgm_data.get("name_cn"), bgm_data.get("name")]:
+            text = str(raw or "").strip()
+            if text and text not in names:
+                names.append(text)
+
+        aliases = entry.get("aliases") or bgm_data.get("aliases") or []
+        if isinstance(aliases, list):
+            for item in aliases:
+                if not isinstance(item, dict):
+                    continue
+                value = str(item.get("value") or "").strip()
+                if not value:
+                    continue
+                if value not in names:
+                    names.append(value)
+        return names
+
+    @staticmethod
+    def _build_name_tags(bgm_data: dict, entry: dict) -> str:
+        parts: list[str] = []
+        for name in BangumiService._name_priority_list(bgm_data, entry):
+            tok = _make_hashtag_token(name)
+            if tok and f"#{tok}" not in parts:
+                parts.append(f"#{tok}")
+        return " ".join(parts)
+
+    @staticmethod
+    def _build_file_channel_body(
+        bgm_id: str,
+        name_tags: str,
+        ep: int,
+        fin_tag: str,
+        sub_tag: str,
+        lang_tags: str,
+        season_text: str,
+        fmt_tags: str,
+        tag_line: str,
+        original_name: str,
+    ) -> str:
+        return (
+            f"名称： {name_tags}\n"
+            f"集数：{ep}{fin_tag}\n"
+            f"字幕组： {sub_tag}\n"
+            f"语言： {lang_tags}\n"
+            f"时间： {season_text}\n"
+            f"格式： {fmt_tags}\n"
+            + (f"标签： {tag_line}\n" if tag_line else "")
+            + f"Bangumi：https://bgm.tv/subject/{bgm_id}\n"
+            f"原始名称：{original_name}"
+        )
+
+    def sync_aliases_from_bgm(self, entry: dict, bgm_data: dict) -> bool:
+        """按 alias_count 增量同步 aliases。返回是否有更新。"""
+        remote_aliases = bgm_data.get("aliases") or []
+        if not isinstance(remote_aliases, list):
+            remote_aliases = []
+        remote_count = bgm_data.get("alias_count")
+        if not isinstance(remote_count, int):
+            remote_count = len(remote_aliases)
+
+        local_aliases = entry.get("aliases") or []
+        if not isinstance(local_aliases, list):
+            local_aliases = []
+        local_count = entry.get("alias_count")
+        if not isinstance(local_count, int):
+            local_count = len(local_aliases)
+
+        if remote_count <= local_count and local_aliases:
+            return False
+
+        seen = {
+            _normalize_alias_key(item.get("key") or "").casefold()
+            for item in local_aliases
+            if isinstance(item, dict) and _normalize_alias_key(item.get("key") or "")
+        }
+        changed = False
+        for item in remote_aliases:
+            if not isinstance(item, dict):
+                continue
+            alias_key = _normalize_alias_key(item.get("key") or "")
+            if not alias_key:
+                continue
+            norm = alias_key.casefold()
+            if norm in seen:
+                continue
+            seen.add(norm)
+            local_aliases.append({"key": alias_key, "value": alias_key})
+            changed = True
+
+        if changed or remote_count != local_count:
+            entry["aliases"] = local_aliases
+            entry["alias_count"] = max(remote_count, len(local_aliases))
+            return True
+        return False
+
     def remove_bangumi(self, bgm_id: str) -> str | None:
         key = str(bgm_id).strip()
         if key not in self.bangumis:
@@ -571,6 +721,62 @@ class BangumiService:
 
     def get_all_bangumis(self) -> dict[str, dict]:
         return self.bangumis
+
+    async def refresh_file_channel_titles(
+        self, bot, file_channel, bgm_id: str, bgm_data: dict, entry: dict
+    ) -> None:
+        """当番名/别名更新后，基于本地元数据回刷文件频道标题。"""
+        if not file_channel:
+            return
+        ep_meta = entry.get("ep_message_meta") or {}
+        ep_message_ids = entry.get("ep_message_ids") or {}
+        if not isinstance(ep_meta, dict) or not ep_meta:
+            return
+
+        name_tags = self._build_name_tags(bgm_data, entry)
+        for ep_str, meta in ep_meta.items():
+            if not isinstance(meta, dict):
+                continue
+            message_id = meta.get("message_id") or ep_message_ids.get(str(ep_str))
+            kind = meta.get("kind") or "caption"
+            if not message_id:
+                continue
+            try:
+                message_id = int(message_id)
+                ep_num = int(ep_str)
+            except Exception:
+                continue
+
+            body = self._build_file_channel_body(
+                bgm_id=str(bgm_id),
+                name_tags=name_tags,
+                ep=ep_num,
+                fin_tag=str(meta.get("fin_tag") or ""),
+                sub_tag=str(meta.get("sub_tag") or ""),
+                lang_tags=str(meta.get("lang_tags") or ""),
+                season_text=str(meta.get("season_text") or ""),
+                fmt_tags=str(meta.get("fmt_tags") or ""),
+                tag_line=str(meta.get("tag_line") or ""),
+                original_name=str(meta.get("original_name") or ""),
+            )
+            try:
+                if kind == "text":
+                    await bot.edit_message_text(
+                        body,
+                        chat_id=file_channel,
+                        message_id=message_id,
+                        disable_web_page_preview=True,
+                    )
+                else:
+                    await bot.edit_message_caption(
+                        chat_id=file_channel,
+                        message_id=message_id,
+                        caption=body,
+                    )
+            except Exception:
+                logger.exception(
+                    f"回刷文件频道标题失败 | bgm_id={bgm_id} ep={ep_str} msg_id={message_id}"
+                )
 
     @staticmethod
     def _extract_magnet(row) -> tuple[str, str]:
@@ -818,7 +1024,7 @@ class BangumiService:
             # ── 合集频道推送 ───────────────────────────────────────────────────
             episodes = await self.fetch_episodes(bgm_id)
             await self._push_radio_channel(
-                bot, radio_channel, bgm_id, bgm_data, entry, episodes
+                bot, radio_channel, file_channel, bgm_id, bgm_data, entry, episodes
             )
 
             logger.info(
@@ -1142,7 +1348,7 @@ class BangumiService:
 
             episodes = await self.fetch_episodes(bgm_id)
             await self._push_radio_channel(
-                bot, radio_channel, bgm_id, bgm_data, info, episodes
+                bot, radio_channel, file_channel, bgm_id, bgm_data, info, episodes
             )
 
             logger.info(
@@ -1426,7 +1632,7 @@ class BangumiService:
 
             sublang_out: list[str] = [chosen]
             # 若检测到多字幕内嵌标记，则附加 EMBED 标记。
-            if any("EMBED" == l or "EMBED" in l for l in langs):
+            if any("EMBED" == lang or "EMBED" in lang for lang in langs):
                 if "EMBED" not in sublang_out:
                     sublang_out.append("EMBED")
 
@@ -1543,8 +1749,6 @@ class BangumiService:
         sublang = [s.upper() for s in (info.get("sublang") or [])]
         fmt = [f.upper() for f in (info.get("format") or [])]
         prefer_res = (info.get("prefer_res") or "").upper()
-        prefer_batch = bool(info.get("prefer_batch", False))
-
         # 解析所有行
         parsed: list[tuple] = []  # (row, title, TorrentInfo)
         for row in rows:
@@ -1581,7 +1785,7 @@ class BangumiService:
                         any(want in lang for lang in ti.langs) for want in sublang
                     )
                 # 回退到原始标题匹配
-                return any(l in title_up for l in sublang)
+                return any(lang in title_up for lang in sublang)
 
             parsed = _apply_filter(parsed, _lang_match, f"语言={sublang}")
 
@@ -2063,7 +2267,7 @@ class BangumiService:
         return "\n".join(lines)
 
     async def _build_radio_msg2(
-        self, bgm_id: str, entry: dict, episodes: list[dict], radio_channel: str
+        self, bgm_id: str, entry: dict, episodes: list[dict], file_channel: str
     ) -> str:
         """构建合集频道第二条消息文字（HTML，集数超链接列表折叠）。"""
         mainname = entry.get("mainname") or f"番剧{bgm_id}"
@@ -2102,7 +2306,7 @@ class BangumiService:
             msg_id = ep_message_ids.get(str(i))
             # channel 可能是 @username 或数字 id
             if msg_id:
-                chan = str(radio_channel).lstrip("-")
+                chan = str(file_channel).lstrip("-")
                 # 尝试构建 t.me 链接
                 try:
                     chan_int = int(chan)
@@ -2158,20 +2362,14 @@ class BangumiService:
         title,
     ) -> int:
         """仅发文字到文件频道（无视频时），返回消息 ID。"""
-        name_tag_parts: list[str] = []
-        main_token = _make_hashtag_token(mainname)
-        if main_token:
-            name_tag_parts.append(f"#{main_token}")
-        for t in nametag:
-            tok = _make_hashtag_token(t)
-            if tok:
-                name_tag_parts.append(f"#{tok}")
-        name_tags = " ".join(name_tag_parts)
+        name_tags = self._build_name_tags(bgm_data, entry)
 
         sub_token = _make_hashtag_token(sub) if sub else ""
         sub_tag = f"#{sub_token}" if sub_token else ""
         lang_tags = " ".join(
-            f"#{_make_hashtag_token(l)}" for l in sublang if _make_hashtag_token(l)
+            f"#{_make_hashtag_token(lang)}"
+            for lang in sublang
+            if _make_hashtag_token(lang)
         )
         fmt_tags = " ".join(
             f"#{_make_hashtag_token(f)}" for f in fmt_list if _make_hashtag_token(f)
@@ -2184,21 +2382,34 @@ class BangumiService:
             if tok:
                 tag_tokens.append(f"#{tok}")
         tag_line = " ".join(tag_tokens)
-        text = (
-            f"名称： {name_tags}\n"
-            f"集数：{nowep}{fin_tag}\n"
-            f"字幕组： {sub_tag}\n"
-            f"语言： {lang_tags}\n"
-            f"时间： {season_text}\n"
-            f"格式： {fmt_tags}\n"
-            + (f"标签： {tag_line}\n" if tag_line else "")
-            + f"Bangumi：https://bgm.tv/subject/{bgm_id}\n"
-            f"原始名称：{title}"
+        text = self._build_file_channel_body(
+            bgm_id=str(bgm_id),
+            name_tags=name_tags,
+            ep=int(nowep),
+            fin_tag=fin_tag,
+            sub_tag=sub_tag,
+            lang_tags=lang_tags,
+            season_text=season_text,
+            fmt_tags=fmt_tags,
+            tag_line=tag_line,
+            original_name=title,
         )
         try:
             msg = await bot.send_message(
                 file_channel, text, disable_web_page_preview=True
             )
+            ep_meta = entry.setdefault("ep_message_meta", {})
+            ep_meta[str(nowep)] = {
+                "message_id": msg.message_id,
+                "kind": "text",
+                "fin_tag": fin_tag,
+                "sub_tag": sub_tag,
+                "lang_tags": lang_tags,
+                "season_text": season_text,
+                "fmt_tags": fmt_tags,
+                "tag_line": tag_line,
+                "original_name": title,
+            }
             return msg.message_id
         except Exception:
             logger.exception(f"发送文件频道文字失败 | channel={file_channel}")
@@ -2226,20 +2437,14 @@ class BangumiService:
         """上传视频文件到文件频道，附带描述文字，返回消息 ID。"""
         from aiogram.types import FSInputFile
 
-        name_tag_parts: list[str] = []
-        main_token = _make_hashtag_token(mainname)
-        if main_token:
-            name_tag_parts.append(f"#{main_token}")
-        for t in nametag:
-            tok = _make_hashtag_token(t)
-            if tok:
-                name_tag_parts.append(f"#{tok}")
-        name_tags = " ".join(name_tag_parts)
+        name_tags = self._build_name_tags(bgm_data, entry)
 
         sub_token = _make_hashtag_token(sub) if sub else ""
         sub_tag = f"#{sub_token}" if sub_token else ""
         lang_tags = " ".join(
-            f"#{_make_hashtag_token(l)}" for l in sublang if _make_hashtag_token(l)
+            f"#{_make_hashtag_token(lang)}"
+            for lang in sublang
+            if _make_hashtag_token(lang)
         )
         fmt_tags = " ".join(
             f"#{_make_hashtag_token(f)}" for f in fmt_list if _make_hashtag_token(f)
@@ -2252,16 +2457,17 @@ class BangumiService:
             if tok:
                 tag_tokens.append(f"#{tok}")
         tag_line = " ".join(tag_tokens)
-        caption = (
-            f"名称： {name_tags}\n"
-            f"集数：{nowep}{fin_tag}\n"
-            f"字幕组： {sub_tag}\n"
-            f"语言： {lang_tags}\n"
-            f"时间： {season_text}\n"
-            f"格式： {fmt_tags}\n"
-            + (f"标签： {tag_line}\n" if tag_line else "")
-            + f"Bangumi：https://bgm.tv/subject/{bgm_id}\n"
-            f"原始名称：{filename}"
+        caption = self._build_file_channel_body(
+            bgm_id=str(bgm_id),
+            name_tags=name_tags,
+            ep=int(nowep),
+            fin_tag=fin_tag,
+            sub_tag=sub_tag,
+            lang_tags=lang_tags,
+            season_text=season_text,
+            fmt_tags=fmt_tags,
+            tag_line=tag_line,
+            original_name=filename,
         )
         try:
             video = FSInputFile(file_path, filename=filename)
@@ -2275,6 +2481,18 @@ class BangumiService:
             logger.info(
                 f"视频上传成功 | channel={file_channel} msg_id={msg.message_id} file={filename}"
             )
+            ep_meta = entry.setdefault("ep_message_meta", {})
+            ep_meta[str(nowep)] = {
+                "message_id": msg.message_id,
+                "kind": "caption",
+                "fin_tag": fin_tag,
+                "sub_tag": sub_tag,
+                "lang_tags": lang_tags,
+                "season_text": season_text,
+                "fmt_tags": fmt_tags,
+                "tag_line": tag_line,
+                "original_name": filename,
+            }
             return msg.message_id
         except Exception:
             logger.exception(f"上传视频失败 | channel={file_channel} file={file_path}")
@@ -2300,6 +2518,7 @@ class BangumiService:
         self,
         bot,
         radio_channel,
+        file_channel,
         bgm_id: str,
         bgm_data: dict,
         entry: dict,
@@ -2339,7 +2558,7 @@ class BangumiService:
             )
 
         # ── 第二条：集数超链接列表（每集后更新） ──────────────────────────────
-        text2 = await self._build_radio_msg2(bgm_id, entry, episodes, radio_channel)
+        text2 = await self._build_radio_msg2(bgm_id, entry, episodes, file_channel)
         msg2_id = entry.get("radio_msg2_id") or 0
         try:
             if msg2_id:

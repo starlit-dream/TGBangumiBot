@@ -101,6 +101,31 @@ class PikPakService:
             logger.exception(f"PikPak 登录失败 | user={self.username}")
             return False
 
+    async def set_encoded_token(self, encoded_token: str) -> bool:
+        """直接使用 encoded_token 初始化客户端并持久化。
+
+        适用于从其它客户端/浏览器中导出的 token，避免在配置中保存明文密码。
+        """
+        encoded_token = (encoded_token or "").strip()
+        if not encoded_token:
+            logger.warning("set_encoded_token: 空 token")
+            return False
+        try:
+            self._client = PikPakApi(  # type: ignore[misc]
+                encoded_token=encoded_token,
+                token_refresh_callback=self._token_refresh_callback,
+            )
+            # 验证 token 是否有效
+            self._client.decode_token()
+            await self._client.get_quota_info()
+            self._save_token(self._client)
+            logger.info("PikPak encoded_token 设置成功并通过验证")
+            return True
+        except Exception:
+            logger.exception("PikPak encoded_token 设置失败")
+            self._client = None
+            return False
+
     async def ensure_folder(self, folder_name: str = "TGBangumiBot") -> str:
         """确保专用下载文件夹存在，返回 folder_id。"""
         if self._folder_id:

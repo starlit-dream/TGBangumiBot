@@ -3,7 +3,14 @@
         "bgmid": "544104",
         "mikanid": 3766,
         "mainname": "不动声色的柏田与喜形于色的太田",
-        "nametag": [],
+        "nametag": [
+            "不动声色的柏田与喜形于色的太田",
+            "顔に出ない柏田さんと顔に出る太田君",
+            "无口的柏田小姐与元气的太田君",
+            "不動聲色的柏田與喜形於色的太田",
+            "Kao ni Denai Kashiwada-san to Kao ni Deru Oota-kun",
+            "Inexpressive Kashiwada and Expressive Oota"
+        ],
         "bgm_tags": [
             "恋爱",
             "校园",
@@ -30,9 +37,9 @@
         "extinf": [],
         "ep": 12,
         "epid": [],
-        "nowep": 7,
-        "active": true,
-        "last_sent_hash": "6B68257EC408B43340E2B0B2810116D8BFE7CBE4",
+        "nowep": 8,
+        "active": false,
+        "last_sent_hash": "FC957B02B2DD7580FE30EC9496A956A29F42AE8C",
         "added_at": "2026-03-18 18:37",
         "subgroup_id": "1236",
         "sent_hashes": [
@@ -42,7 +49,8 @@
             "4035A0B5DF76A8DA5FC6391D1A806B09E262E0AA",
             "06DDAEEA11DC5317728123DB97551FA014753017",
             "C37706CF5E0FD40AE6178184D848B9201C368208",
-            "6B68257EC408B43340E2B0B2810116D8BFE7CBE4"
+            "6B68257EC408B43340E2B0B2810116D8BFE7CBE4",
+            "FC957B02B2DD7580FE30EC9496A956A29F42AE8C"
         ],
         "radio_msg1_id": 58,
         "radio_msg2_id": 59,
@@ -61,7 +69,7 @@
                 "sort": 1,
                 "id": 1562183,
                 "subject_id": 544104,
-                "comment": 64,
+                "comment": 66,
                 "type": 0,
                 "disc": 0,
                 "duration_seconds": 1420
@@ -226,21 +234,47 @@
                 "sort": 12,
                 "id": 1562194,
                 "subject_id": 544104,
-                "comment": 28,
+                "comment": 29,
                 "type": 0,
                 "disc": 0,
                 "duration_seconds": 1420
             }
         ],
-        "episodes_cache_at": "2026-03-18",
+        "episodes_cache_at": "2026-03-29",
         "finished_notified": false,
-        "retry_queue": []
+        "retry_queue": [],
+        "aliases": [
+            {
+                "key": "无口的柏田小姐与元气的太田君",
+                "value": "无口的柏田小姐与元气的太田君"
+            },
+            {
+                "key": "不動聲色的柏田與喜形於色的太田",
+                "value": "不動聲色的柏田與喜形於色的太田"
+            },
+            {
+                "key": "Kao ni Denai Kashiwada-san to Kao ni Deru Oota-kun",
+                "value": "Kao ni Denai Kashiwada-san to Kao ni Deru Oota-kun"
+            },
+            {
+                "key": "Inexpressive Kashiwada and Expressive Oota",
+                "value": "Inexpressive Kashiwada and Expressive Oota"
+            }
+        ],
+        "ep_message_meta": {},
+        "alias_count": 4
     },
     "464376": {
         "bgmid": "464376",
         "mikanid": 3391,
         "mainname": "败犬女主太多了！",
-        "nametag": [],
+        "nametag": [
+            "败犬女主太多了！",
+            "負けヒロインが多すぎる！",
+            "败北女角太多了！",
+            "Make Heroine ga Oosugiru!",
+            "Toooooo Many Losing Heroines!"
+        ],
         "bgm_tags": [
             "恋爱",
             "校园",
@@ -266,14 +300,15 @@
         "extinf": [],
         "ep": 12,
         "epid": [],
-        "nowep": 2,
-        "active": true,
-        "last_sent_hash": "ADCEB1627F3026A2CAD6B0F6FA1327212D359E86",
+        "nowep": 3,
+        "active": false,
+        "last_sent_hash": "38893C971BF5D1ED8C83490A44FEAFAD98396736",
         "added_at": "2026-03-18 20:38",
         "subgroup_id": "382",
         "sent_hashes": [
             "FE1B143736133A8FC5BD609912F6622E13D5951F",
-            "ADCEB1627F3026A2CAD6B0F6FA1327212D359E86"
+            "ADCEB1627F3026A2CAD6B0F6FA1327212D359E86",
+            "38893C971BF5D1ED8C83490A44FEAFAD98396736"
         ],
         "radio_msg1_id": 60,
         "radio_msg2_id": 61,
@@ -439,7 +474,7 @@
                 "sort": 11,
                 "id": 1354656,
                 "subject_id": 464376,
-                "comment": 615,
+                "comment": 616,
                 "type": 0,
                 "disc": 0,
                 "duration_seconds": 1440
@@ -460,15 +495,37 @@
                 "duration_seconds": 1440
             }
         ],
-        "episodes_cache_at": "2026-03-18",
+        "episodes_cache_at": "2026-03-29",
         "finished_notified": false,
-        "retry_queue": []
+        "retry_queue": [],
+        "aliases": [
+            {
+                "key": "败北女角太多了！",
+                "value": "败北女角太多了！"
+            },
+            {
+                "key": "Make Heroine ga Oosugiru!",
+                "value": "Make Heroine ga Oosugiru!"
+            },
+            {
+                "key": "Toooooo Many Losing Heroines!",
+                "value": "Toooooo Many Losing Heroines!"
+            }
+        ],
+        "ep_message_meta": {},
+        "alias_count": 3
     },
     "282372": {
         "bgmid": "282372",
         "mikanid": 2323,
         "mainname": "安达与岛村",
-        "nametag": [],
+        "nametag": [
+            "安达与岛村",
+            "安達としまむら",
+            "Adachi and Shimamura",
+            "Adachi to Shimamura",
+            "樱与抱月"
+        ],
         "bgm_tags": [
             "百合",
             "轻小说改",
@@ -494,13 +551,14 @@
         "extinf": [],
         "ep": 12,
         "epid": [],
-        "nowep": 1,
-        "active": true,
-        "last_sent_hash": "C81C6A6111C077145CE2448B4FE37AA16D13BBE3",
+        "nowep": 2,
+        "active": false,
+        "last_sent_hash": "EF1F6435B1E74525447DB2D496958A3D1BE8B4D1",
         "added_at": "2026-03-18 21:02",
         "subgroup_id": "203",
         "sent_hashes": [
-            "C81C6A6111C077145CE2448B4FE37AA16D13BBE3"
+            "C81C6A6111C077145CE2448B4FE37AA16D13BBE3",
+            "EF1F6435B1E74525447DB2D496958A3D1BE8B4D1"
         ],
         "radio_msg1_id": 62,
         "radio_msg2_id": 63,
@@ -687,15 +745,43 @@
                 "duration_seconds": 1445
             }
         ],
-        "episodes_cache_at": "2026-03-18",
+        "episodes_cache_at": "2026-03-29",
         "finished_notified": false,
-        "retry_queue": []
+        "retry_queue": [],
+        "aliases": [
+            {
+                "key": "Adachi and Shimamura",
+                "value": "Adachi and Shimamura"
+            },
+            {
+                "key": "Adachi to Shimamura",
+                "value": "Adachi to Shimamura"
+            },
+            {
+                "key": "樱与抱月",
+                "value": "樱与抱月"
+            }
+        ],
+        "ep_message_meta": {},
+        "alias_count": 3
     },
     "524707": {
         "bgmid": "524707",
         "mikanid": 3695,
         "mainname": "我们不可能成为恋人！绝对不行。 (※似乎可行？)",
-        "nametag": [],
+        "nametag": [
+            "我们不可能成为恋人！绝对不行。 (※似乎可行？)",
+            "わたしが恋人になれるわけないじゃん、ムリムリ！（※ムリじゃなかった!?）",
+            "我怎么可能成为你的恋人，不行不行！(※不是不可能！？)",
+            "Watashi ga Koibito ni Nareru Wakenai jan, Muri Muri! (*Muri ja Nakatta!?)",
+            "Watashi ga Koibito ni Nareru Wake Nai jan, Muri Muri! (※Muri ja Nakatta!?)",
+            "There's No Freaking Way I'll be Your Lover! Unless...",
+            "わたなれ",
+            "我怎么可能成为你的恋人，办不到办不到！(※真香!?)",
+            "我们不可能成为恋人，绝对不行！（※似乎可行！？）",
+            "murimuri",
+            "watanare"
+        ],
         "bgm_tags": [
             "百合",
             "后宫",
@@ -721,13 +807,14 @@
         "extinf": [],
         "ep": 12,
         "epid": [],
-        "nowep": 1,
-        "active": true,
-        "last_sent_hash": "71E8DB69C1D24334C82348D868533B5F5F1803B2",
+        "nowep": 2,
+        "active": false,
+        "last_sent_hash": "7399FF4360E2F839E851590C39EDF30F86645266",
         "added_at": "2026-03-18 21:04",
         "subgroup_id": "1211",
         "sent_hashes": [
-            "71E8DB69C1D24334C82348D868533B5F5F1803B2"
+            "71E8DB69C1D24334C82348D868533B5F5F1803B2",
+            "7399FF4360E2F839E851590C39EDF30F86645266"
         ],
         "radio_msg1_id": 64,
         "radio_msg2_id": 65,
@@ -743,7 +830,7 @@
                 "sort": 1,
                 "id": 1521510,
                 "subject_id": 524707,
-                "comment": 303,
+                "comment": 304,
                 "type": 0,
                 "disc": 0,
                 "duration_seconds": 1420
@@ -803,7 +890,7 @@
                 "sort": 5,
                 "id": 1521514,
                 "subject_id": 524707,
-                "comment": 163,
+                "comment": 164,
                 "type": 0,
                 "disc": 0,
                 "duration_seconds": 1420
@@ -914,7 +1001,801 @@
                 "duration_seconds": 1420
             }
         ],
-        "episodes_cache_at": "2026-03-18",
+        "episodes_cache_at": "2026-03-29",
+        "finished_notified": false,
+        "retry_queue": [],
+        "aliases": [
+            {
+                "key": "我怎么可能成为你的恋人，不行不行！(※不是不可能！？)",
+                "value": "我怎么可能成为你的恋人，不行不行！(※不是不可能！？)"
+            },
+            {
+                "key": "Watashi ga Koibito ni Nareru Wakenai jan, Muri Muri! (*Muri ja Nakatta!?)",
+                "value": "Watashi ga Koibito ni Nareru Wakenai jan, Muri Muri! (*Muri ja Nakatta!?)"
+            },
+            {
+                "key": "Watashi ga Koibito ni Nareru Wake Nai jan, Muri Muri! (※Muri ja Nakatta!?)",
+                "value": "Watashi ga Koibito ni Nareru Wake Nai jan, Muri Muri! (※Muri ja Nakatta!?)"
+            },
+            {
+                "key": "There's No Freaking Way I'll be Your Lover! Unless...",
+                "value": "There's No Freaking Way I'll be Your Lover! Unless..."
+            },
+            {
+                "key": "わたなれ",
+                "value": "わたなれ"
+            },
+            {
+                "key": "我怎么可能成为你的恋人，办不到办不到！(※真香!?)",
+                "value": "我怎么可能成为你的恋人，办不到办不到！(※真香!?)"
+            },
+            {
+                "key": "我们不可能成为恋人，绝对不行！（※似乎可行！？）",
+                "value": "我们不可能成为恋人，绝对不行！（※似乎可行！？）"
+            },
+            {
+                "key": "murimuri",
+                "value": "murimuri"
+            },
+            {
+                "key": "watanare",
+                "value": "watanare"
+            }
+        ],
+        "ep_message_meta": {},
+        "alias_count": 9
+    },
+    "243981": {
+        "bgmid": "243981",
+        "mikanid": 1774,
+        "mainname": "终将成为你",
+        "nametag": [
+            "终将成为你",
+            "やがて君になる",
+            "Yagate Kimi ni Naru",
+            "Bloom into You"
+        ],
+        "bgm_tags": [
+            "百合",
+            "恋爱",
+            "校园",
+            "漫画改",
+            "TROYCA",
+            "花田十辉",
+            "漫改",
+            "一迅社"
+        ],
+        "subs": [
+            "喵萌茶会字幕组"
+        ],
+        "sub": "喵萌茶会字幕组",
+        "sublang": [
+            "CHS"
+        ],
+        "format": [
+            "H264",
+            "AAC",
+            "MP4"
+        ],
+        "extinf": [],
+        "ep": 13,
+        "epid": [],
+        "nowep": 13,
+        "active": false,
+        "last_sent_hash": "1481E46FDDD3962E2D957D32B5D83BAD9899095F",
+        "added_at": "2026-03-19 23:19",
+        "subgroup_id": "70",
+        "sent_hashes": [
+            "1481E46FDDD3962E2D957D32B5D83BAD9899095F"
+        ],
+        "radio_msg1_id": 68,
+        "radio_msg2_id": 69,
+        "ep_message_ids": {
+            "1": 121,
+            "2": 122,
+            "3": 124,
+            "4": 125,
+            "5": 126,
+            "6": 127,
+            "7": 128,
+            "8": 129,
+            "9": 130,
+            "10": 131,
+            "11": 132,
+            "12": 133,
+            "13": 134
+        },
+        "episodes_cache": [
+            {
+                "airdate": "2018-10-05",
+                "name": "わたしは星に届かない",
+                "name_cn": "我无法触及星星",
+                "duration": "00:23:40",
+                "desc": "すっかり桜の花も散り、高校生活に慣れ始めた頃になっても、一年生の小糸侑は部活動を決めかねていた。\r\n友人たちとそんな話をしていると、先生から「生徒会はどうだ？」と誘われる。\r\n興味を抱いた侑は貰った地図を頼りに生徒会室に向かうと、途中で話し声が聞こえてきた。\r\n気になった侑はこっそり覗き込むと・・・。\r\n\r\n脚本：花田十輝　絵コンテ・演出：加藤 誠　作画監督：合田浩章",
+                "ep": 1,
+                "sort": 1,
+                "id": 831401,
+                "subject_id": 243981,
+                "comment": 125,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-10-12",
+                "name": "発熱／初恋申請",
+                "name_cn": "发热／初恋申请",
+                "duration": "00:23:40",
+                "desc": "燈子から推薦責任者として一緒に生徒会の選挙活動をして欲しいとお願いされた侑は、\r\n人前が苦手という事もあって困り果てていた。\r\nビラ配りやポスター作りだけではなく、全校集会での応援演説もあるからだ。\r\n自分よりも、入学以来燈子を支えてきた沙弥香の方が相応しいと思う侑だったが・・・。\r\n一方で沙弥香は、なぜ燈子が自分ではなく侑に推薦者を依頼したのかが気がかりで・・・。\r\n\r\n脚本：花田十輝　\r\n絵コンテ：加藤 誠、渡部 周　\r\n演出：渡部 周　\r\n作画監督：牧野竜一",
+                "ep": 2,
+                "sort": 2,
+                "id": 831402,
+                "subject_id": 243981,
+                "comment": 108,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-10-19",
+                "name": "まだ大気圏／わたしを好きな人",
+                "name_cn": "仍在大气层 / 喜欢我的人",
+                "duration": "00:23:40",
+                "desc": "脚本：花田十輝　\r\n絵コンテ：加藤誠\t\r\n演出：守田芸成",
+                "ep": 3,
+                "sort": 3,
+                "id": 831403,
+                "subject_id": 243981,
+                "comment": 73,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-10-26",
+                "name": "好きとキスの距離／役者じゃない",
+                "name_cn": "喜欢与亲吻的距离 / 并非演员",
+                "duration": "00:23:40",
+                "desc": "脚本：花田十輝　\r\n絵コンテ：中井準\t\r\n演出：髙田昌豊",
+                "ep": 4,
+                "sort": 4,
+                "id": 831404,
+                "subject_id": 243981,
+                "comment": 128,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-11-02",
+                "name": "選択問題／続・選択問題",
+                "name_cn": "选择题 / 续·选择题",
+                "duration": "00:23:40",
+                "desc": "脚本：花田十輝\r\nコンテ：林宏樹\r\n演出：羽多野浩平",
+                "ep": 5,
+                "sort": 5,
+                "id": 831405,
+                "subject_id": 243981,
+                "comment": 93,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-11-09",
+                "name": "言葉は閉じ込めて／言葉で閉じ込めて",
+                "name_cn": "话语被束缚 / 被话语束缚",
+                "duration": "00:23:40",
+                "desc": "脚本：花田十輝／絵コンテ：あおきえい／演出：渡部周／作画監督：仁井学\r\n\r\n試験が終わり、久しぶりに生徒会室に集まった一同。滞りなく会議は終わったのだが、生徒会劇の準備は脚本をどうするかで困っていた。せっかくだからオリジナルの劇を作りたいという燈子は、脚本が書ける人に心当たりがないか皆に問いかける。侑は心当たりがあるものの、その場では「誰もいない」と取り繕ってしまう。その様子を訝しんだ沙弥香は…。",
+                "ep": 6,
+                "sort": 6,
+                "id": 831406,
+                "subject_id": 243981,
+                "comment": 177,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-11-16",
+                "name": "秘密のたくさん／種火",
+                "name_cn": "诸多秘密 / 火种",
+                "duration": "00:23:40",
+                "desc": "脚本：花田十輝／絵コンテ：日下部智津子／演出：境隼人／作画監督：中野友貴、日下部智津子\r\n\r\nそれは何年も前の事、中学生の沙弥香は、ある日先輩から呼び出され告白される。はじめは女同士なんておかしいと思っていた沙弥香だったが、時を重ねるごとに魅かれていく。ところが先輩が高校に進学し、何日も何週間も合えない日々が続いた。沙弥香はこの寂しさを先輩も感じていると信じていたが、数カ月後久々に会い、先輩からかけられた言葉は…。",
+                "ep": 7,
+                "sort": 7,
+                "id": 831407,
+                "subject_id": 243981,
+                "comment": 139,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-11-23",
+                "name": "交点／降り籠める",
+                "name_cn": "交点 / 潇潇语笼",
+                "duration": "00:23:40",
+                "desc": "脚本：花田十輝／絵コンテ：磐田義隆／演出：守田芸成／作画監督：池田広明、加藤里香／作画監督協力：鈴木勇\r\n\r\nある日、家に遊びに来る燈子を沙弥香が駅の改札付近で待っていると、突然声をかけられた。それは偶然通りがかった、沙弥香が中学時代に好きだった先輩で…。また、後日体育祭の部活対抗リレーに出場する生徒会メンバーは、皆でバトンパスの練習をしていた。ところが、侑と沙弥香のバトンパスだけうまくいかず…。",
+                "ep": 8,
+                "sort": 8,
+                "id": 831408,
+                "subject_id": 243981,
+                "comment": 110,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-11-30",
+                "name": "位置について／号砲は聞こえない",
+                "name_cn": "各就各位／未闻发令声",
+                "duration": "00:23:40",
+                "desc": "体育祭が近付き、生徒会のメンバーは忙しい日々を送っていた。沙弥香から去年使った横断幕を探すように言われた侑は、一人で体育倉庫に向かう。ふと、ここ数日忙しくて燈子と話が出来ていない事を思い返していると、ちょうど書類を手にした燈子が体育倉庫にやってきた。侑は横断幕を手に外に出ようとするが、遮るように燈子が中に入って来て・・・。\r\n\r\n脚本：花田十輝　絵コンテ：林 宏樹　演出：髙田昌豊　作画監督：牧野竜一、合田浩章、大橋知華",
+                "ep": 9,
+                "sort": 9,
+                "id": 831409,
+                "subject_id": 243981,
+                "comment": 146,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-12-07",
+                "name": "私未満／昼の星／逃げ水",
+                "name_cn": "不完全自我／白昼之星／蜃气镜",
+                "duration": "00:23:40",
+                "desc": "教室で、原稿を取り合うように引っ張り合っている侑とこよみ。\r\nいよいよ生徒会劇の台本の草稿が完成したのだが、こよみは結末もまだ迷っていてあまり自信がない様子。\r\n侑は、それであれば皆の意見も聞いてみようと、コピーして生徒会のメンバーへ配りに行く事にした。\r\n燈子を見つけた侑は早速台本を手渡すのだが、原稿を覗き込む燈子との距離に少し戸惑い・・・。\r\n\r\n脚本：花田十輝　絵コンテ：林 宏樹　演出：渡部 周　作画監督：鈴木 勇、加藤里香　\r\n作画監督協力：古矢好二、丸岡功治",
+                "ep": 10,
+                "sort": 10,
+                "id": 831410,
+                "subject_id": 243981,
+                "comment": 81,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-12-14",
+                "name": "三角形の重心／導火",
+                "name_cn": "三角形的重心／导火",
+                "duration": "00:23:40",
+                "desc": "夏休みになり、人気のない学校に集まった生徒会の面々。\r\n生徒会劇の練習の為、いよいよ二泊三日の合宿がスタートした。\r\n台本の読み合わせも進む中、こよみは未だ結末に悩んでいる様子だったが、他には特に大きな問題もなく合宿は進んでいった。\r\n夜になり、侑と燈子はお風呂に沙弥香を誘う。\r\n合宿棟の風呂が大浴場だった事に思い当たった沙弥香は躊躇するが・・・。\r\n\r\n脚本：花田十輝　絵コンテ：磐田義隆　演出：川奈可奈　作画監督：つしまゆりか、岩田幸子、なつのはむと、瀧澤茉夕、池田広明　\r\n作画監督協力：萩原省智、清水拓磨、金城優、杉本幸子、王悦春",
+                "ep": 11,
+                "sort": 11,
+                "id": 831411,
+                "subject_id": 243981,
+                "comment": 78,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-12-21",
+                "name": "気が付けば息もできない",
+                "name_cn": "恍然之时已然无法呼吸",
+                "duration": "00:23:40",
+                "desc": "合宿もいよいよ最終日、生徒会メンバーは台本を手に皆で読み合わせをしていた。\r\n慣れない演技に苦戦する槙をはじめ、どこかぎこちない面々。\r\nしかし燈子は読み合わせを進めて行くうちに、周りを圧倒するほど演技が白熱して行く。\r\nその理由に気付いた沙弥香は休憩を提案し、コンビニへ買い出しに行く事に。\r\n沙弥香に同行した侑は、釈然としない様子で・・・。\r\n\r\n脚本：花田十輝　絵コンテ：中井 準　演出：渡部 周　作画監督：加藤里香　\r\n作画監督協力：古矢好二",
+                "ep": 12,
+                "sort": 12,
+                "id": 831412,
+                "subject_id": 243981,
+                "comment": 82,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            },
+            {
+                "airdate": "2018-12-28",
+                "name": "終着駅まで／灯台",
+                "name_cn": "到终点站／灯台",
+                "duration": "00:23:40",
+                "desc": "合宿も終わり、生徒会メンバーは各々夏休みを過ごしていた。家族で墓参りに訪れていた燈子は、墓石の前で立ち尽くしたまま物思いにふけっていて・・・。\r\n一方、侑は生徒会劇の台本の変更作業を進める為、こよみと共に喫茶店へやってきた。\r\n作業を進める中で、こよみは侑に「一緒に考えて欲しい」と、あるお願いをする。\r\n\r\n脚本：花田十輝 絵コンテ：加藤 誠\r\n演出：加藤 誠\r\n作画監督：牧野竜一、サトウミチオ、鈴木 勇、大橋知華\r\n作画監督協力：古矢好二、猪股雅美",
+                "ep": 13,
+                "sort": 13,
+                "id": 832691,
+                "subject_id": 243981,
+                "comment": 75,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1420
+            }
+        ],
+        "episodes_cache_at": "2026-03-29",
+        "finished_notified": false,
+        "retry_queue": [],
+        "aliases": [
+            {
+                "key": "Yagate Kimi ni Naru",
+                "value": "Yagate Kimi ni Naru"
+            },
+            {
+                "key": "Bloom into You",
+                "value": "Bloom into You"
+            }
+        ],
+        "ep_message_meta": {
+            "8": {
+                "message_id": 129,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#喵萌茶会字幕组",
+                "lang_tags": "#CHS",
+                "season_text": "#2018年秋季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#百合 #恋爱 #校园 #漫画改 #TROYCA #花田十辉 #漫改 #一迅社",
+                "original_name": "[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][08][1080p][x264_AAC][CHS].mp4"
+            },
+            "9": {
+                "message_id": 130,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#喵萌茶会字幕组",
+                "lang_tags": "#CHS",
+                "season_text": "#2018年秋季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#百合 #恋爱 #校园 #漫画改 #TROYCA #花田十辉 #漫改 #一迅社",
+                "original_name": "[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][09][1080p][x264_AAC][CHS].mp4"
+            },
+            "10": {
+                "message_id": 131,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#喵萌茶会字幕组",
+                "lang_tags": "#CHS",
+                "season_text": "#2018年秋季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#百合 #恋爱 #校园 #漫画改 #TROYCA #花田十辉 #漫改 #一迅社",
+                "original_name": "[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][10][1080p][x264_AAC][CHS].mp4"
+            },
+            "11": {
+                "message_id": 132,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#喵萌茶会字幕组",
+                "lang_tags": "#CHS",
+                "season_text": "#2018年秋季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#百合 #恋爱 #校园 #漫画改 #TROYCA #花田十辉 #漫改 #一迅社",
+                "original_name": "[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][11][1080p][x264_AAC][CHS].mp4"
+            },
+            "12": {
+                "message_id": 133,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#喵萌茶会字幕组",
+                "lang_tags": "#CHS",
+                "season_text": "#2018年秋季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#百合 #恋爱 #校园 #漫画改 #TROYCA #花田十辉 #漫改 #一迅社",
+                "original_name": "[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][12][1080p][x264_AAC][CHS].mp4"
+            },
+            "13": {
+                "message_id": 134,
+                "kind": "caption",
+                "fin_tag": " #fin",
+                "sub_tag": "#喵萌茶会字幕组",
+                "lang_tags": "#CHS",
+                "season_text": "#2018年秋季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#百合 #恋爱 #校园 #漫画改 #TROYCA #花田十辉 #漫改 #一迅社",
+                "original_name": "[Nekomoe kissaten&Airota][Yagate Kimi ni Naru][13][1080p][x264_AAC][CHS].mp4"
+            }
+        },
+        "alias_count": 2
+    },
+    "324728": {
+        "bgmid": "324728",
+        "mikanid": 2741,
+        "mainname": "即使如此依旧步步进逼",
+        "nametag": [
+            "即使如此依旧步步进逼",
+            "それでも歩は寄せてくる",
+            "即使如此依旧步步逼近",
+            "When Will Ayumu Make His Move?",
+            "Soredemo Ayumu wa Yosetekuru"
+        ],
+        "bgm_tags": [
+            "恋爱",
+            "校园",
+            "SILVERLINK.",
+            "漫画改",
+            "日常",
+            "漫改",
+            "山本崇一朗",
+            "搞笑"
+        ],
+        "aliases": [
+            {
+                "key": "即使如此依旧步步逼近",
+                "value": "即使如此依旧步步逼近"
+            },
+            {
+                "key": "就算这样，“步”还是靠了过来",
+                "value": ""
+            },
+            {
+                "key": "就算这样，仍然步步进逼",
+                "value": ""
+            },
+            {
+                "key": "即使如此依舊步步進逼",
+                "value": ""
+            },
+            {
+                "key": "下将棋的他",
+                "value": ""
+            },
+            {
+                "key": "When Will Ayumu Make His Move?",
+                "value": "When Will Ayumu Make His Move?"
+            },
+            {
+                "key": "Soredemo Ayumu wa Yosetekuru",
+                "value": "Soredemo Ayumu wa Yosetekuru"
+            }
+        ],
+        "alias_count": 7,
+        "subs": [
+            "桜都字幕组"
+        ],
+        "sub": "桜都字幕组",
+        "sublang": [
+            "CHS+CHT",
+            "EMBED"
+        ],
+        "format": [
+            "H264",
+            "AAC",
+            "MP4"
+        ],
+        "extinf": [],
+        "ep": 12,
+        "epid": [],
+        "nowep": 12,
+        "active": false,
+        "last_sent_hash": "78164FCAC0E7129013884EE569619236F0B39503",
+        "added_at": "2026-03-20 23:00",
+        "subgroup_id": "203",
+        "sent_hashes": [
+            "A39BE3D055139C6666769EB78D34433304EDE1F5",
+            "6484759D7BFC1821C43AAFD8DB24FF6443576893",
+            "78164FCAC0E7129013884EE569619236F0B39503"
+        ],
+        "radio_msg1_id": 70,
+        "radio_msg2_id": 71,
+        "ep_message_ids": {
+            "1": 135,
+            "2": 136,
+            "3": 137,
+            "4": 138,
+            "5": 139,
+            "6": 140,
+            "7": 141,
+            "8": 142,
+            "9": 143,
+            "10": 144,
+            "11": 145,
+            "12": 148
+        },
+        "ep_message_meta": {
+            "1": {
+                "message_id": 135,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][01][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "2": {
+                "message_id": 136,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][02][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "3": {
+                "message_id": 137,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][03][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "4": {
+                "message_id": 138,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][04][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "5": {
+                "message_id": 139,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][05][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "6": {
+                "message_id": 140,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][06][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "7": {
+                "message_id": 141,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][07][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "8": {
+                "message_id": 142,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][08][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "9": {
+                "message_id": 143,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][09][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "10": {
+                "message_id": 144,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][10][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "11": {
+                "message_id": 145,
+                "kind": "caption",
+                "fin_tag": "",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][11][1080p][x264_AAC][CHS+CHT+EMBED].mp4"
+            },
+            "12": {
+                "message_id": 148,
+                "kind": "caption",
+                "fin_tag": " #fin",
+                "sub_tag": "#桜都字幕组",
+                "lang_tags": "#CHS_CHT #EMBED",
+                "season_text": "#2022年夏季",
+                "fmt_tags": "#MP4 #H264 #AAC #1080p",
+                "tag_line": "#恋爱 #校园 #SILVERLINK #漫画改 #日常 #漫改 #山本崇一朗 #搞笑",
+                "original_name": "[Sakurato][Soredemo Ayumu wa Yosetekuru][12][AVC][8bit][1080p][AACCHS1].mp4"
+            }
+        },
+        "episodes_cache": [
+            {
+                "airdate": "2022-07-07",
+                "name": "センパイは可愛いので",
+                "name_cn": "因为学姐很可爱",
+                "duration": "00:24:10",
+                "desc": "将棋部に入部した初心者の田中 歩は、《自称》将棋部部長・八乙女うるしとともに、2人きりの部室で駒音を響かせていた。\r\n「すごいですねセンパイは……将棋が強くて」\r\n「そーだろうそーだろう」\r\n「そのうえかわいいですし」\r\n「んあっ!?」\r\n将棋で勝ったら告白をすると心に誓う歩。うるしは歩に自分への恋心を認めさせようと奮闘するが、反撃にあって赤面してしまう。今日も盤上と盤外を舞台にした2人の駆け引きと攻防が繰り広げられる！",
+                "ep": 1,
+                "sort": 1,
+                "id": 1110585,
+                "subject_id": 324728,
+                "comment": 72,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-07-14",
+                "name": "よろこんでほしいので",
+                "name_cn": "因为想让你开心",
+                "duration": "00:24:10",
+                "desc": "体育祭の日を迎えた歩とうるし。運動神経抜群の歩が活躍する中、運動が苦手なうるしはため息をこぼしていた。そんなうるしの分まで頑張ろうとする歩は、うるしのクラスメイトのマキの計らいによって、うるしと一緒に二人三脚に挑む。\r\n「初めての……共同作業ってやつだな」\r\n「え？　なんですか？　よく聞こえなくて」\r\n歩の幼なじみで息ぴったりな図書委員のタケルと桜子とは対照的に、うるしと歩は一歩を踏み出すのにも苦戦するのだった。",
+                "ep": 2,
+                "sort": 2,
+                "id": 1110586,
+                "subject_id": 324728,
+                "comment": 49,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-07-21",
+                "name": "初デートがしたいので",
+                "name_cn": "因为我想初次约会",
+                "duration": "00:24:10",
+                "desc": "文化祭を目前に控えたある日、歩は幼なじみのタケルを幽霊部員として将棋部に入部させる。しかし、文化祭へは部でなければ出展できず、将棋部を正式な部へ昇格するためにはまだ人数が足りていなかった。\r\nそして文化祭当日を迎えて――。\r\n「文化祭一緒にまわりませんか？」\r\n「ん？　あ、ああ！！　文化祭で部員探しとか、そういうことか！？」\r\n部員集めを名目に歩はうるしと文化祭デートをすることになる。",
+                "ep": 3,
+                "sort": 3,
+                "id": 1110587,
+                "subject_id": 324728,
+                "comment": 37,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-07-28",
+                "name": "一緒に過ごしたいので",
+                "name_cn": "我想跟你一起过",
+                "duration": "00:24:10",
+                "desc": "季節は冬になり、12月に入ると将棋部は大掃除で慌ただしい日々を過ごしていた。クリスマスも近づく中、年内で1勝もできなかった歩に、うるしはひとつの提案をする。\r\n「じゃあ、駒落ちでもするか」\r\n「でもそれって、勝ったことにならなくないですかね」\r\n「いや勝ちは勝ちだろ？」\r\nそのひと言に背中を押された歩は初勝利を勝ち取るべく、うるしに挑むのだった。",
+                "ep": 4,
+                "sort": 4,
+                "id": 1110588,
+                "subject_id": 324728,
+                "comment": 33,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-08-04",
+                "name": "もっと知りたいので",
+                "name_cn": "我想更加了解你",
+                "duration": "00:24:10",
+                "desc": "お正月。うるしは歩とキスしそうになる初夢を見る。恥ずかしい夢にドギマギしながら向かった本屋で、歩と鉢合わせたうるしは買い物に付き合うことに。そして、二人でうるしの行きつけのお好み焼き屋に向かう。そこはうるしの思い出の場所でもあって……。\r\n「センパイが小さい頃の話を聞かせてください」\r\n「ああ、いいぞ」\r\n「おい！？」\r\n店長が語る幼い頃の話に、歩は目を輝かせ、うるしは思わず赤面してしまうのだった。",
+                "ep": 5,
+                "sort": 5,
+                "id": 1110589,
+                "subject_id": 324728,
+                "comment": 40,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-08-11",
+                "name": "センパイからもらいたいので",
+                "name_cn": "我想收到学姐送的",
+                "duration": "00:24:10",
+                "desc": "バレンタインデーがやってくる。歩に日頃の感謝を伝えるためにチョコを用意してきたうるしは、どう渡そうかひたすらに頭を悩ませていた。\r\n「雰囲気を作って、焦らして焦らして……ここぞって時に渡す。そしたら何かが一歩進むんだよ!!」\r\n「マキは何を言ってるんだ……変なこと言うから、緊張してきちゃっただろ……！」\r\nマキからのアドバイスを受けたうるしは、歩にチョコを渡せるのか!?",
+                "ep": 6,
+                "sort": 6,
+                "id": 1110590,
+                "subject_id": 324728,
+                "comment": 19,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-08-18",
+                "name": "辞めるわけにはいかないので",
+                "name_cn": "我绝不能退出",
+                "duration": "00:24:10",
+                "desc": "春になり、うるしは3年生へ、そして歩は2年生へと進級した。\r\n将棋部を正式な部に昇格させるため、うるしが歩とタケルとともに新入部員の勧誘に励んでいると、新入生で歩とタケルの中学時代の剣道部で後輩だった凛が現れる。\r\n「八乙女うるしさん……でしたっけ」\r\n「は…はい？」\r\n「……私の大切な先輩方を、返していただきます」\r\n凛からの突然の宣戦布告にたじろぐうるし。将棋部への残留をかけて、歩は凛から挑まれた剣道の試合を受けるのだった。",
+                "ep": 7,
+                "sort": 7,
+                "id": 1110591,
+                "subject_id": 324728,
+                "comment": 38,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-08-25",
+                "name": "譲れない役目なので",
+                "name_cn": "这是不能妥协的使命",
+                "duration": "00:24:10",
+                "desc": "「将棋部が正式な部になりました！」\r\n凛の入部によって、正式な部へと昇格した将棋部。二人きりの部活動から後輩も加えて賑やかさを増していく。そんなある日、凛は唐突にうるしの核心へと迫る。\r\n「率直に聞きたいことがありまして」\r\n「聞きたいこと？」\r\n「部長って田中さんの事好きなんですか？」\r\n突然の凛の言動に驚き、照れるうるし。そして凛は、歩のもとへと向かうのだった。",
+                "ep": 8,
+                "sort": 8,
+                "id": 1110592,
+                "subject_id": 324728,
+                "comment": 27,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-09-01",
+                "name": "思い出を作りたいので",
+                "name_cn": "想创造美好回忆",
+                "duration": "00:24:10",
+                "desc": "ゴールデンウイーク最終日。うるし、歩、タケル、凛の4人はゲームセンターへと繰り出していた。うるし＆歩、タケル＆凛のペアで挑んだエアホッケー対決で、歩とうるしは敗北を喫する。罰として飲み物を買いに行かされた2人は、途中、歩からのお願いでプリクラを撮ることに。\r\n「……緊張してるのか？」\r\n「…はい。初めてなもので……」\r\n「まぁまぁ、そう緊張するな」\r\nかくして2人きりのプリクラは、めったに見られないお互いの表情を写し出すのだった。",
+                "ep": 9,
+                "sort": 9,
+                "id": 1110593,
+                "subject_id": 324728,
+                "comment": 25,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-09-08",
+                "name": "退けない勝負なので",
+                "name_cn": "不能退让的较量",
+                "duration": "00:24:10",
+                "desc": "うるしの家を訪れた歩は、初めてうるしの父親と顔を合わせる。挨拶をしかけたところで、突然、うるしはその場から歩を連れ去ってしまう。うるしの行きつけのお好み焼き屋に逃げてきた２人だったが、うるしの父親は逃げ先を見越して追ってきて……。\r\n「お父さん、オレと……勝負して貰えませんか」\r\n「勝負？」\r\n「オレが勝ったら、娘さんの話、ちゃんと聞いて欲しいんです」\r\nうるしの話を聞いてもらうべく、歩はうるしの父親に将棋で勝負を挑むのだった。",
+                "ep": 10,
+                "sort": 10,
+                "id": 1110594,
+                "subject_id": 324728,
+                "comment": 19,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-09-15",
+                "name": "強くなっていたいので",
+                "name_cn": "我想变强",
+                "duration": "00:24:10",
+                "desc": "将棋部の部室にうるしの姿はない。歩はどこか身の入らない様子で、将棋の特訓に臨んでいた。一方、うるしは修学旅行を楽しみながらも、どこかうわの空だった。相手を気遣って連絡を取ろうとしないうるしに、親友のマキが核心へと迫る。\r\n「ねえうるし」\r\n「？」\r\n「田中くんのこと好きなんじゃないの？」\r\n「だ…だから違うって…」\r\n否定しつつも、うるしは歩への気持ちを少しずつ意識し始める。そして修学旅行３日目、うるしはマキに歩から夜に電話がかかってくる話を打ち明けるのだった。",
+                "ep": 11,
+                "sort": 11,
+                "id": 1110595,
+                "subject_id": 324728,
+                "comment": 16,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            },
+            {
+                "airdate": "2022-09-22",
+                "name": "勝って伝えたいので",
+                "name_cn": "想取胜后告诉你",
+                "duration": "00:24:10",
+                "desc": "修学旅行3日目。約束の夜、歩からの電話をうるしは待っていた。そしてスマホの着信が鳴り響く。\r\n「月がキレイですね」\r\n「……えっ、ええ！？　いやあのっ……！」\r\n何気ない歩のひと言に、うるしは電話越しでも照れさせられてしまう。お互いの寂しさを埋めるように、目の前にはいない相手に向かい合いながら将棋を指す二人。そして、歩は想いを伝えるという強い覚悟で、修学旅行から帰ってきたうるしに勝負を挑む！",
+                "ep": 12,
+                "sort": 12,
+                "id": 1110596,
+                "subject_id": 324728,
+                "comment": 23,
+                "type": 0,
+                "disc": 0,
+                "duration_seconds": 1450
+            }
+        ],
+        "episodes_cache_at": "2026-03-21",
         "finished_notified": false,
         "retry_queue": []
     }

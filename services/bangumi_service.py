@@ -57,7 +57,9 @@ def _season_cn(date_iso: str) -> str:
     return "秋"
 
 
-_HASHTAG_SAFE_RE = re.compile(r"[^0-9A-Za-z_\u4e00-\u9fff]+")
+_HASHTAG_SAFE_RE = re.compile(
+    r"[^0-9A-Za-z_\u3040-\u30ff\u31f0-\u31ff\u4e00-\u9fff\u3400-\u4dbf\uff66-\uff9fー]+"
+)
 
 
 def _make_hashtag_token(text: Any) -> str:
@@ -67,9 +69,11 @@ def _make_hashtag_token(text: Any) -> str:
     - 去掉首尾空白
     - 空格替换为下划线
     - 去掉内部的 '#'
-    - 仅保留 [0-9A-Za-z_] 和常用中文（\u4e00-\u9fff），其它字符统一替换为 '_'
+    - 保留 ASCII、中文、日文平假名/片假名、半角片假名、长音符等常见东亚文字
+    - 其它字符统一替换为 '_'
     - 去掉首尾多余的 '_'
     """
+
     if text is None:
         return ""
     s = str(text).strip()
@@ -598,6 +602,59 @@ class BangumiService:
         self._save_bangumis()
         return ok, fail
 
+    async def refresh_all_name_tags_and_localization(
+        self,
+        bot,
+        file_channel,
+        radio_channel=None,
+        delay_seconds: float = 0.7,
+    ) -> tuple[int, int]:
+        """为所有番剧刷新名称标签、本地名称，并回刷频道消息。"""
+        ok = 0
+        fail = 0
+        for bgm_id, entry in self.bangumis.items():
+            try:
+                bgm_data = await self.get_bangumi_info(bgm_id)
+                if not bgm_data:
+                    logger.warning(
+                        f"refresh_all_name_tags_and_localization: 获取 Bangumi 信息失败 | bgm_id={bgm_id}"
+                    )
+                    fail += 1
+                    continue
+
+                aliases_changed = self.sync_aliases_from_bgm(entry, bgm_data)
+                localized_name = (
+                    str(bgm_data.get("name_cn") or "").strip()
+                    or str(bgm_data.get("name") or "").strip()
+                )
+                if localized_name and entry.get("mainname") != localized_name:
+                    entry["mainname"] = localized_name
+
+                name_priority = self._name_priority_list(bgm_data, entry)
+                entry["nametag"] = name_priority
+                self._save_bangumis()
+
+                if file_channel:
+                    await self.refresh_file_channel_titles(
+                        bot, file_channel, str(bgm_id), bgm_data, entry
+                    )
+
+                if radio_channel:
+                    await self.refresh_radio_titles(
+                        bot, radio_channel, file_channel, str(bgm_id), bgm_data, entry
+                    )
+
+                logger.info(
+                    f"刷新名称标签与本地化成功 | bgm_id={bgm_id} aliases_changed={aliases_changed} mainname={entry.get('mainname', '')!r}"
+                )
+                ok += 1
+            except Exception:
+                logger.exception(f"刷新名称标签与本地化失败 | bgm_id={bgm_id}")
+                fail += 1
+            if delay_seconds > 0:
+                await asyncio.sleep(delay_seconds)
+        return ok, fail
+
     def update_bangumi(self, bgm_id: str, field: str, value: Any) -> bool:
         """更新番剧指定字段。返回 True 表示成功。"""
         key = str(bgm_id).strip()
@@ -607,6 +664,38 @@ class BangumiService:
         self.bangumis[key][field] = value
         self._save_bangumis()
         logger.info(f"更新番剧 {key} 字段 {field} = {value!r}")
+        return True
+
+    def update_aliases(self, bgm_id: str, aliases: list[dict[str, str]]) -> bool:
+        """更新别名列表并同步 alias_count。"""
+        key = str(bgm_id).strip()
+        if key not in self.bangumis:
+            logger.warning(f"update_aliases: 未找到番剧 {key}")
+            return False
+
+        normalized_aliases: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in aliases:
+            if not isinstance(item, dict):
+                continue
+            alias_key = _normalize_alias_key(item.get("key") or "")
+            if not alias_key:
+                continue
+            norm = alias_key.casefold()
+            if norm in seen:
+                continue
+            seen.add(norm)
+            normalized_aliases.append(
+                {"key": alias_key, "value": str(item.get("value") or "").strip()}
+            )
+
+        self.bangumis[key]["aliases"] = normalized_aliases
+        self.bangumis[key]["alias_count"] = max(
+            len(normalized_aliases),
+            int(self.bangumis[key].get("alias_count") or 0),
+        )
+        self._save_bangumis()
+        logger.info(f"更新番剧 {key} aliases | count={len(normalized_aliases)}")
         return True
 
     @staticmethod
@@ -637,6 +726,14 @@ class BangumiService:
             if tok and f"#{tok}" not in parts:
                 parts.append(f"#{tok}")
         return " ".join(parts)
+
+    @staticmethod
+    def _build_radio_name_line(bgm_data: dict, entry: dict) -> str:
+        finished = bool(entry.get("finished_notified"))
+        finished_mark = " 【已完结】" if finished else ""
+        return (
+            f"名称： {BangumiService._build_name_tags(bgm_data, entry)}{finished_mark}"
+        )
 
     @staticmethod
     def _build_file_channel_body(
@@ -759,24 +856,105 @@ class BangumiService:
                 tag_line=str(meta.get("tag_line") or ""),
                 original_name=str(meta.get("original_name") or ""),
             )
-            try:
-                if kind == "text":
-                    await bot.edit_message_text(
-                        body,
-                        chat_id=file_channel,
-                        message_id=message_id,
-                        disable_web_page_preview=True,
-                    )
-                else:
+            await self.edit_file_channel_title(
+                bot,
+                file_channel,
+                message_id=message_id,
+                kind=kind,
+                body=body,
+                bgm_id=str(bgm_id),
+                ep=str(ep_str),
+            )
+
+    async def edit_file_channel_title(
+        self,
+        bot,
+        file_channel,
+        message_id: int,
+        kind: str,
+        body: str,
+        bgm_id: str = "",
+        ep: str = "",
+    ) -> None:
+        """主动编辑文件频道单条消息标题。"""
+        try:
+            if kind == "text":
+                await bot.edit_message_text(
+                    body,
+                    chat_id=file_channel,
+                    message_id=message_id,
+                    disable_web_page_preview=True,
+                )
+            else:
+                await bot.edit_message_caption(
+                    chat_id=file_channel,
+                    message_id=message_id,
+                    caption=body,
+                )
+        except Exception:
+            logger.exception(
+                f"编辑文件频道标题失败 | bgm_id={bgm_id} ep={ep} msg_id={message_id}"
+            )
+            raise
+
+    async def refresh_radio_titles(
+        self, bot, radio_channel, file_channel, bgm_id: str, bgm_data: dict, entry: dict
+    ) -> None:
+        """主动回刷合集频道两条消息。"""
+        if not radio_channel:
+            return
+        episodes = await self.fetch_episodes(str(bgm_id))
+        await self._push_radio_channel(
+            bot,
+            radio_channel,
+            file_channel,
+            str(bgm_id),
+            bgm_data,
+            entry,
+            episodes,
+        )
+
+    async def edit_radio_title(
+        self,
+        bot,
+        radio_channel,
+        message_type: str,
+        message_id: int,
+        body: str,
+        has_image: bool = False,
+        bgm_id: str = "",
+    ) -> None:
+        """主动编辑合集频道单条消息标题。"""
+        try:
+            if message_type == "radio_msg1":
+                if has_image:
                     await bot.edit_message_caption(
-                        chat_id=file_channel,
+                        chat_id=radio_channel,
                         message_id=message_id,
                         caption=body,
+                        parse_mode="HTML",
                     )
-            except Exception:
-                logger.exception(
-                    f"回刷文件频道标题失败 | bgm_id={bgm_id} ep={ep_str} msg_id={message_id}"
+                else:
+                    await bot.edit_message_text(
+                        body,
+                        chat_id=radio_channel,
+                        message_id=message_id,
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
+            else:
+                await bot.edit_message_text(
+                    body,
+                    chat_id=radio_channel,
+                    message_id=message_id,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
                 )
+        except Exception:
+            logger.exception(
+                f"编辑合集频道标题失败 | bgm_id={bgm_id} type={message_type} msg_id={message_id}"
+            )
+            raise
 
     @staticmethod
     def _extract_magnet(row) -> tuple[str, str]:
@@ -2176,22 +2354,6 @@ class BangumiService:
 
     async def _build_radio_msg1(self, bgm_id: str, bgm_data: dict, entry: dict) -> str:
         """构建合集频道第一条消息文字（HTML格式）。"""
-        mainname = (
-            entry.get("mainname")
-            or bgm_data.get("name_cn")
-            or bgm_data.get("name")
-            or ""
-        )
-        nametag = entry.get("nametag") or []
-        name_tag_parts: list[str] = []
-        main_token = _make_hashtag_token(mainname)
-        if main_token:
-            name_tag_parts.append(f"#{main_token}")
-        for t in nametag:
-            tok = _make_hashtag_token(t)
-            if tok:
-                name_tag_parts.append(f"#{tok}")
-        name_tags = " ".join(name_tag_parts)
 
         year = (bgm_data.get("air_date") or "").split("-")[0]
         season = bgm_data.get("season") or ""
@@ -2233,14 +2395,11 @@ class BangumiService:
         # 评分行（每次更新时同步）
         rating_line = self._calc_rating_line(bgm_data.get("rating"))
 
-        # 完结标记
-        finished = bool(entry.get("finished_notified"))
-        finished_mark = " 【已完结】" if finished else ""
-
         lines = [
-            f"名称： {name_tags}{finished_mark}",
+            self._build_radio_name_line(bgm_data, entry),
             f"季度： {season_text}",
         ]
+
         if tag_line:
             lines.append(f"标签： {tag_line}")
         if rating_line:
@@ -2270,11 +2429,12 @@ class BangumiService:
         self, bgm_id: str, entry: dict, episodes: list[dict], file_channel: str
     ) -> str:
         """构建合集频道第二条消息文字（HTML，集数超链接列表折叠）。"""
-        mainname = entry.get("mainname") or f"番剧{bgm_id}"
         ep_message_ids: dict = entry.get("ep_message_ids") or {}
         ep_count = entry.get("ep") or 0
 
-        lines = [f"#{mainname.replace(' ', '_')}"]
+        lines = [
+            self._build_name_tags(await self.get_bangumi_info(str(bgm_id)) or {}, entry)
+        ]
 
         # 构建集数列表
         ep_lines: list[str] = []

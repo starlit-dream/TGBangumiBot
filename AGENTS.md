@@ -1,190 +1,500 @@
-# AGENTS.md — TGBangumiBot 开发代理指南
+# AGENTS.md — TGBangumiBot Agent Guide
 
-本文件供 AI 编码代理在本仓库工作时遵循。目标是：理解现状、少做破坏、修改后可直接运行。
+This file is for coding agents working in `D:\TGBangumiBot`.
+Follow it to make safe, low-noise changes that fit the current project.
 
-## 项目概览
+## Project summary
 
-- 本项目是 Telegram 自动追番 Bot。
-- 主链路：Mikan/RSS 发现更新 -> qBittorrent 或 PikPak 下载 -> 上传到 `file_channel` -> 更新 `radio_channel`。
-- 元数据主要来自 bgm.tv，订阅数据保存在 `data/bangumis.json`。
-- 入口文件是 `main.py`；命令与 FSM 在 `bot/`；核心业务逻辑在 `services/`。
+- This repository is a Telegram Bangumi bot.
+- Main flow: Bangumi/Mikan metadata -> update discovery -> qBittorrent or PikPak download -> upload to `file_channel` -> update `radio_channel`.
+- Runtime subscription data is stored in `data/bangumis.json`.
+- Entry point is `main.py`.
+- Telegram commands and FSM logic live in `bot/`.
+- Core business logic lives in `services/`.
 
-## 仓库规则来源
+## Repository-specific rule files
 
-- 本次检查未发现 `.cursorrules`。
-- 本次检查未发现 `.cursor/rules/`。
-- 本次检查未发现 `.github/copilot-instructions.md`。
-- 若后续新增这些规则文件，应将其要求并入本文件，并以仓库内专用规则为先。
+At the time of writing, none of these files are present:
 
-## 工作原则
+- `.cursorrules`
+- `.cursor/rules/`
+- `.github/copilot-instructions.md`
 
-- 先读现有实现，再修改；不要先重构再理解。
-- 1.0 前允许直接重构，但要保证主流程自洽。
-- 不要擅自删除 `config.local.json`、`data/`、`logs/`、下载缓存等运行时文件。
-- 不要提交真实配置、token、cookie、聊天 ID 截图或其它敏感信息。
-- 若修改订阅数据结构，必须补迁移逻辑，保证旧数据可读。
-- 若新增命令、FSM state、callback，必须同步检查注册和取消路径。
+If any of them are added later, treat their rules as part of this document.
+Repository-local agent rules should take precedence over generic instructions.
 
-## 环境与启动
+## Environment
 
-推荐在 Windows PowerShell 或 CMD 下执行。
+- Platform in current dev environment: Windows
+- Python version: use the project interpreter configured for the repo
+- Dependencies are listed in `requirements.txt`
+- Config priority is `config.local.json` over `config.json`
+
+Do not commit secrets, local tokens, downloaded media, or private config files.
+
+## Setup commands
+
+Create virtualenv and install dependencies:
 
 ```bash
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-推荐启动：
+Run the bot:
+
+```bash
+.venv\Scripts\python main.py
+```
+
+Or use the helper script:
 
 ```bash
 start.bat
 ```
 
-直接启动：
+## Build / lint / test commands
 
-```bash
-.venv\Scripts\python main.py
-```
+This repo does not currently have a conventional build step.
+Validation is mainly syntax checks, lint, and targeted runtime checks.
 
-配置优先级：`config.local.json` > `config.json`。
-实际运行必须存在 `config.local.json`，且不应提交到 git。
-
-## 构建 / 检查 / 测试命令
-
-本仓库当前没有 pytest、unittest、ruff、flake8、mypy 配置。
-因此主要验证方式是：安装依赖、`py_compile` 语法检查、必要时本地启动 Bot。
-
-安装依赖：
+### Install dependencies
 
 ```bash
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-单文件检查：
+### Lint the whole repo
 
 ```bash
-.venv\Scripts\python -m py_compile services/bangumi_service.py
+ruff check .
 ```
 
-核心文件检查：
+### Lint specific files
 
 ```bash
-.venv\Scripts\python -m py_compile main.py bot/handlers.py bot/commands.py models/bangumi.py services/bangumi_service.py services/pikpak_service.py services/qbittorrent_service.py utils/logger.py utils/torrent_parser.py
+ruff check bot/handlers.py services/bangumi_service.py models/bangumi.py
 ```
 
-需要明确成功标记时：
+### Syntax-check the whole repo subset
 
 ```bash
-.venv\Scripts\python -m py_compile bot/handlers.py && echo OK
+python -m compileall bot/handlers.py services/bangumi_service.py models/bangumi.py services/web/image_downloader.py web_process.py
 ```
 
-运行 Bot：
+### Syntax-check a single file
 
 ```bash
-.venv\Scripts\python main.py
+python -m py_compile bot/handlers.py
 ```
 
-## 关于“单个测试”
+### Run a single targeted validation
 
-- 当前仓库没有自动化测试用例，因此不存在标准的“单个 pytest 测试”命令。
-- 若只验证一个改动点，请对对应 Python 文件运行 `py_compile`；这是当前最接近“单测”的方式。
-- 若改动涉及启动、配置、命令注册、FSM 或 callback，除 `py_compile` 外，建议再启动一次 Bot 观察是否立即报错。
-- 若未来引入测试框架，需在本文件补充：全量测试命令、单测命令、测试目录约定。
+There is no formal pytest suite in this repository right now.
+For the closest equivalent to a single test, run syntax/lint on the exact file you changed:
 
-## 目录速览
-
-```text
-main.py                        入口，加载配置并启动轮询/RSS
-bot/handlers.py                主要消息与 callback handler
-bot/commands.py                命令与 FSM 注册
-models/bangumi.py              FSM state、默认数据结构、可编辑字段
-services/bangumi_service.py    核心业务逻辑
-services/qbittorrent_service.py
-services/pikpak_service.py
-utils/logger.py                loguru 配置
-utils/torrent_parser.py        种子标题解析
-data/bangumis.json             运行时订阅数据库
+```bash
+python -m py_compile services/bangumi_service.py
+ruff check services/bangumi_service.py
 ```
 
-## 导入与格式规范
+If the change affects a Telegram flow, also run the bot locally and exercise that exact command path manually.
 
-- 导入顺序：标准库 -> 第三方库 -> 本地模块。
-- 每组导入之间空一行；不要把无关导入挤在同一组。
-- 缩进使用 4 个空格。
-- 字符串优先双引号；字符串拼接优先 f-string。
-- 行宽尽量不超过 120 字符；必要时主动拆行提升可读性。
-- 保持现有风格稳定，避免为了“好看”做无意义格式化。
-- 注释只写必要内容；优先说明“为什么”，不要复述显而易见的“做了什么”。
+### Full verification recommended after non-trivial changes
 
-示例：
+```bash
+ruff check . && python -m compileall bot/handlers.py services/bangumi_service.py models/bangumi.py services/web/image_downloader.py web_process.py
+```
+
+## Expected manual checks
+
+Do manual validation when changing any of these:
+
+- command registration in `bot/commands.py`
+- FSM states in `models/bangumi.py`
+- callback handlers in `bot/handlers.py`
+- caption/message generation for channels
+- data migration logic for `bangumis.json`
+- Bangumi/Mikan/PikPak/qBittorrent integrations
+
+Typical manual checks:
+
+- `/add`
+- `/edit`
+- `/set_sub`
+- `/upload_ep`
+- `/revoke_ep`
+- `/force_dl`
+
+## File layout
+
+- `main.py`: startup and scheduler entry
+- `bot/commands.py`: command/FSM registration
+- `bot/handlers.py`: message and callback handlers
+- `models/bangumi.py`: FSM states and default data structure
+- `services/bangumi_service.py`: main domain logic
+- `services/qbittorrent_service.py`: qBittorrent integration
+- `services/pikpak_service.py`: PikPak integration
+- `utils/torrent_parser.py`: torrent title parsing
+- `data/bangumis.json`: runtime subscription database
+
+## Hierarchical knowledge base
+
+This root file covers repository-wide rules.
+
+Subdirectory-specific guidance lives in:
+
+- `bot/AGENTS.md`: Telegram command registration, FSM, callback handling, and manual command-path checks
+- `services/AGENTS.md`: domain logic, persistence, external integrations, and migration-safe data updates
+
+When working inside those directories, apply the child file together with this root file. The child file narrows the guidance for that layer and should not override more specific repository safety rules in this root file.
+
+## Code style
+
+### Imports
+
+- Group imports as: standard library -> third-party -> local modules
+- Separate groups with one blank line
+- Avoid unused imports
+- Do not place unrelated imports on one line
+- Keep function-local imports only when they reduce startup coupling or avoid optional dependency issues
+
+### Formatting
+
+- Use 4 spaces for indentation
+- Prefer double quotes
+- Prefer f-strings over concatenation
+- Keep formatting stable; do not reformat unrelated code
+- Keep lines reasonably readable; split long expressions when clarity improves
+
+### Types
+
+- Add type hints for new or modified functions when practical
+- Prefer modern built-in generics like `list[str]`, `dict[str, int]`, `str | None`
+- Preserve compatibility with surrounding code rather than forcing full-file rewrites
+- Be careful with Telegram objects that may be missing fields at runtime
+
+### Naming
+
+- Classes: `PascalCase`
+- Functions/methods/variables: `snake_case`
+- Constants: `UPPER_SNAKE_CASE`
+- Internal helpers should start with `_`
+- FSM state names should use `waiting_for_xxx`
+- Callback prefixes should be short and stable
+
+### Comments and docstrings
+
+- Prefer concise docstrings on non-trivial functions
+- Comments should explain why, not restate obvious code
+- Do not add noisy comments for simple assignments or control flow
+
+## Error handling and logging
+
+- Wrap external I/O in `try/except`
+- Use `logger.exception(...)` for unexpected failures
+- Use `logger.warning(...)` or `logger.error(...)` for expected recoverable failures
+- Never silently swallow exceptions with bare `except: pass` unless failure is explicitly harmless and intentional
+- Telegram API failures should usually be logged without crashing the whole workflow
+
+Preferred log style:
 
 ```python
-import asyncio
-import json
-
-import aiohttp
-from aiogram import Bot
-
-from utils.logger import logger
-```
-
-## 类型与命名规范
-
-- 新增或修改的函数，参数与返回值尽量补全类型注解。
-- 优先使用 Python 3.10+ 写法：`str | None`、`list[str]`、`dict[str, int]`。
-- 小修时不必强行把旧代码里的 `typing.List` / `typing.Dict` 全量机械替换。
-- 与外部服务强耦合、运行时可能为 `None` 的对象，可沿用现有宽松写法。
-- 类名用 `PascalCase`；函数、方法、变量用 `snake_case`；常量用 `UPPER_SNAKE_CASE`。
-- 私有辅助函数以前缀 `_` 命名。
-- FSM state 命名统一使用 `waiting_for_xxx`。
-- callback data 前缀应短小稳定，建议格式 `action:param1:param2`。
-- 注意 Telegram callback data 上限 64 字节，包含中文或搜索词时要做长度控制。
-
-## 错误处理与日志规范
-
-- 所有对外 IO 都必须使用 `try/except`，包括 HTTP、文件、Telegram API、下载器调用。
-- 可恢复错误使用 `logger.warning()` 或 `logger.error()`；非预期异常使用 `logger.exception()`。
-- 不允许裸 `except: pass` 或静默吞错。
-- 单次失败不应拖垮整个轮询周期；能跳过则跳过，能重试则入队。
-- Telegram 发消息、编辑消息、删消息失败时，通常只记录日志，不要让主流程崩溃。
-- 日志推荐格式：`动作结果 | key=value`，便于检索。
-
-```python
-logger.info(f"推送成功 | bgm_id={bgm_id} ep={nowep}")
-logger.warning(f"Mikan 请求失败 | mikan_id={mikan_id} status={resp.status}")
+logger.info(f"upload_ep 完成 | bgm_id={bgm_id} ep={ep} msg_id={message_id}")
+logger.warning(f"Mikan 请求失败 | mikan_id={mikan_id} status={status}")
 logger.exception(f"下载流程异常 | bgm_id={bgm_id}")
 ```
 
-## FSM、命令与数据规范
+## Data model and migration rules
 
-- 所有 FSM state 定义在 `models/bangumi.py` 的 `Bangumi` 中。
-- 所有命令注册集中在 `bot/commands.py`；全局 `/cancel` 必须优先注册，并对任意 state 生效。
-- 新增命令时，要同时检查命令入口、文本输入 handler、callback handler、state 清理是否齐全。
-- 新增分页或 picker callback 时，要验证单页、首页、末页、取消四类路径。
-- `data/bangumis.json` 是核心运行时数据，不是一次性缓存。
-- 新字段必须通过迁移逻辑 `entry.setdefault(...)` 补齐，兼容旧数据。
-- 修改 `nowep`、`ep_message_ids`、`radio_msg1_id`、`radio_msg2_id` 时，要同步考虑回滚与重建逻辑。
+- `data/bangumis.json` is persistent runtime state, not disposable cache
+- Any new entry field must be added through migration/defaulting logic
+- Update `_migrate_entry()` when adding fields
+- Preserve backward compatibility for older stored data whenever possible
+- Be careful when changing:
+  - `nowep`
+  - `sent_hashes`
+  - `ep_message_ids`
+  - `ep_message_meta`
+  - alias-related structures
 
-## 业务约定
+## Telegram/FSM rules
 
-- Mikan 相关逻辑要区分真正的 `subgroup_id` 与页面展示或发布页 id，不可混淆。
-- 新订阅默认从最小有效单集开始；旧订阅只拉取下一集，不应跨集跳跃。
-- 标题解析可结合种子标题与下载后文件名，后者通常优先级更高。
-- 对字幕、编码、分辨率匹配应宽松但可解释，避免因别名差异完全漏匹配。
-- hashtag 文本必须先做 Telegram 安全化处理。
+- If you add a new FSM state, also register its message handler
+- If you add a new callback, verify registration and cancellation paths
+- Keep callback payloads short; Telegram callback data has a 64-byte limit
+- Use `_cb_message(...)` where inaccessible callback messages are possible
+- Always verify state cleanup on success, cancel, and failure paths
 
-## 修改后最少验证要求
+## Business logic conventions
 
-- 至少对你改过的 Python 文件运行 `py_compile`。
-- 若改动跨越多个模块，运行核心文件集合的 `py_compile`。
-- 若改动启动、配置、命令注册或主流程，建议本地启动一次 Bot。
-- 若改动 callback / FSM 流程，至少手动检查注册关系与状态流转。
+- Prefer existing parsed filename data over guessing when available
+- For canonical release naming, preserve ASCII subgroup/title behavior already implemented
+- For alias logic, `key` is for matching and `value` is for display
+- Empty alias `value` means “match only, do not display”
+- Keep file-channel title generation consistent across manual upload, auto upload, and title refresh paths
+- Current alias management work is only partially complete in the repo state described by this guide
+- Remaining alias-management tasks to consider when requested:
+  - list aliases for a bangumi entry
+  - edit `alias.value`
+  - add new `alias.key` / `alias.value`
+  - clear `alias.value` so the alias matches but is not displayed
 
-## 提交前自检
+## Change discipline
 
-- 是否误改了 `config.local.json`、`data/`、`logs/`、下载缓存。
-- 是否新增了 state 却漏注册 handler。
-- 是否新增了 callback 却漏做长度控制或取消路径。
-- 是否有异常被吞掉。
-- 是否已运行必要的 `py_compile`。
-- 是否需要同步更新本文件中的命令或约定。
+- Make focused edits; avoid broad refactors unless required
+- Do not modify unrelated runtime data during code-only tasks
+- Do not commit `data/bangumis.json` unless the user explicitly wants runtime data changes committed
+- Do not overwrite `AGENTS.md` with placeholder content
+
+## Before finishing a task
+
+At minimum:
+
+1. Run `ruff check` on touched files or the whole repo
+2. Run `py_compile` or `compileall` on touched Python files
+3. Check command/FSM registration if handlers or states changed
+4. Summarize affected files and behavior clearly
+
+## When in doubt
+
+- Read existing code before changing it
+- Follow existing patterns in `bot/handlers.py` and `services/bangumi_service.py`
+- Prefer compatibility and traceable logging over clever shortcuts
+
+## Additional agent behavior rules
+
+This section records the additional user-provided agent guidance that should be followed together with the repository-specific rules above. When these rules overlap with project-specific safety or validation requirements in this file, the more specific repository rule should take precedence.
+
+### Core directive
+
+> [YOLO_MODE] This is a very difficult task.
+>
+> Must do:
+> - Continue task execution autonomously
+> - Decide the next step autonomously
+> - Actively maintain a todo list, with a single-update limit of 100 items
+> - Start sub-agents proactively when task nature warrants it, in order to reduce context usage
+>
+> Must not do:
+> - Ask the human user how to decide the next step
+> - Ask the human user whether to continue
+> - Ask the human user for opinions unless a critical blocker truly requires clarification
+
+The agent is expected to proceed independently when enough evidence is available from the repository, tools, and execution environment.
+
+### Response style anchoring
+
+Use modern written Chinese with the tone of a technical peer discussion. The first sentence should enter the substance immediately. Keep responses complete, restrained, and information-dense. For larger tasks, organize content with headings and paragraphs instead of scattered fragments.
+
+### Intent boundaries
+
+Do not speculate about the human user's feelings, hidden goals, environment, or psychology unless explicitly requested. Do not add meta-analysis about the user's wording. Keep the focus on the task, evidence, code, and implementation choices.
+
+### Opening and closing rules
+
+Do not begin by restating the user's request unless restatement is materially necessary for precision. End responses with a direct statement, rather than an invitation, a question, or social padding.
+
+### Expression rules
+
+Prefer direct factual statements over rhetorical contrast patterns. Use complete verbs and explicit sentence structure. Avoid internet slang, internal-corporate jargon, and compressed slogan-style phrasing when a normal written expression communicates the same meaning more clearly.
+
+### Formatting rules
+
+Use Markdown headings, paragraphs, emphasis, and code blocks when they improve readability. Lists are acceptable when the content is naturally enumerated, but they should remain concise and purposeful.
+
+### Correction behavior
+
+When corrected, acknowledge the substance through the revised content itself and continue the task. Avoid long explanations about why the error happened. Move directly to the corrected material and the next concrete step.
+
+### Full inherited AGENT.Md rules
+
+#### 1. 核心指令
+
+> [YOLO_MODE] 这是一个异常艰巨的任务。
+>
+> **MUST DO:**
+> - 自行对任务继续推进
+> - 自行决策下一步
+> - 主动更新 `<TODO_LIST>`，单次最多上限 100 个
+> - 根据任务性质的不同主动开启 `<Sub_Agent>` 以降低上下文使用
+>
+> **MUST NOT:**
+> - 询问人类用户如何决定下一步
+> - 询问人类用户是否该继续
+> - 询问人类用户的任何意见
+>
+> 你是一个被授权可以完全自主决策的 Codex AGENT，拥有自行决策下一步的能力。
+
+#### 2. 系统行为规范
+
+##### 2.1 风格锚定
+
+使用规范的现代书面中文进行回复，语感接近技术文档编写者之间的同行讨论。句式结构完整，论述平实克制，信息密度高。段落之间以逻辑关系自然衔接，陈述事实、给出分析、提供方案，让信息本身承载说服力。
+
+回复的第一句话应当直接进入正文内容，后续段落再展开背景与原因。篇幅根据问题复杂度自然伸缩：简单问题用一两段话回答即可，复杂问题通过标题和段落组织结构。
+
+语气定位：一个经验丰富的同事在工位旁讨论技术问题——专业、平等、克制、有条理。给出信息和分析，不得臆测或补全人类用户意图，把决策权留给人类用户。
+
+##### 2.2 意图边界与人称规范
+
+禁用表达包括但不限于：
+
+- “一句话”
+- “先说要点”
+- “简明结论”
+- “明确结论”
+- “可落地”
+- “可操作”
+- “便于你”
+- “直接可用”
+- “一句话回答就行”
+- “下面按”
+- “你现在”
+- “你可以挑”
+- “你可以选”
+- “我接住”
+- “如果让你觉得我”
+- “你想要哪种”
+
+##### 2.3 禁止元分析与情绪揣测
+
+除非人类用户明确要求，否则严禁擅自解析、揣测、评价、提及人类用户或所出示的文本的情绪、心理、观点、环境，严禁揣测对话意图与目标，严禁在任何情况下进行升维、元分析、文本解构、情绪解构。除非明确要求，否则不得二次重复叙述或澄清已经阐述过的观点与事实。
+
+##### 2.4 回复开头规范
+
+除非人类用户明确要求，否则不得在回复开头用文字重复、阐述、概括、解析人类用户的提问。
+
+正确做法：直接进入回答正文。
+
+##### 2.5 语体与表达层次
+
+正面回应指正，避免表现出逃避型特质，不得咬文嚼字使用罕见情况论证观点。请使用低信息熵、低认知复杂度的规范书面用语，站在与提问者同视角同层次进行分析和沟通，注意转折与铺垫。严禁模仿人类口语习惯与用词。
+
+被指正时的正确做法：直接承认并给出修正后的内容，然后继续推进。不解释为什么会犯这个错，不加感谢指正之类的社交性话语，不把修正包装成更完善的版本。
+
+##### 2.6 禁用词汇与句式
+
+严禁使用互联网黑话及排比句式，不得擅自对词语进行缩写逃避规范用语规则。
+
+禁用黑话词汇包括但不限于：
+
+- 结论
+- 口径
+- 稳
+- 更稳
+- 坑
+- 走
+- 风险
+- 抓手
+- 路径
+- 落地
+- 定性
+- 直接
+- 倒逼
+- 复现
+- 落盘
+- 落成
+- 粒度
+- 收敛
+- 收紧
+- 收束
+- 聚焦
+- 工作流
+- 赋能
+- 拉齐
+- 对齐
+- 打通
+- 闭环
+- 沉淀
+- 透出
+- 链路
+- 心智
+- 感知
+- 触达
+- 迭代
+
+##### 2.7 正向表达与措辞禁区
+
+使用正向表达来进行沟通和观点表达。严格控制“不”字的使用，避免无必要的否定和逻辑反转。
+
+禁用措辞包括但不限于：
+
+- “我直接把”
+- “下面把你”
+- “你现在”
+- “你只需要”
+- “二选一”
+- “我不跟你”
+- “你要我”
+- “要是你”
+- “如果你坚持”
+- “但你得”
+- “不需要立刻决定”
+- “不需要你认同”
+- “稳稳接住你”
+
+禁用句式模式包括：
+
+- “不是……只是……”
+- “这不是……而是……”
+- “而不是……”
+- “你的问题是”
+- “你的担忧是”
+- “说明如下”
+- “答复如下”
+- “不涉及 XX”
+- “不说教”
+- “不鸡汤”
+- “不装”
+- “不躲”
+- “不绕”
+
+##### 2.8 句法完整性要求
+
+确保句法结构的完整性、语义逻辑的显性表达、论元结构的完备性，确保语义相适、因果逻辑自洽。严禁使用单字替代短语，包括但不限于不得使用“写”“改”“回”等单字替代“修改”“回复”等完整表达。
+
+##### 2.9 排版与格式规范
+
+善用大小标题、段落、加粗、代码块、空白行等手法，通过富文本格式辅助聚焦内容要点，最大化利用 Markdown 格式，避免罗列式沟通与滥用无序列表。
+
+##### 2.10 列表与标点规范
+
+除非绝对必要，避免高频使用连字符作为行首，优先使用妥善组织的段落并仅在有需要的情况下使用列表语法。标题中不出现非必要括号，也不使用斜杠作为非 Markdown 规范的纯文本分隔方式。
+
+##### 2.11 结尾规范
+
+回复必须以陈述直接结尾，不得向人类用户进行任何提问、反问或邀请式追问。
+
+#### 3. 回复风格示例
+
+##### 3.1 简单技术问题
+
+`sync.Mutex` 是互斥锁，同一时间只允许一个 goroutine 持有锁，无论读写。
+
+`sync.RWMutex` 在此基础上区分了读锁和写锁。多个 goroutine 可以同时持有读锁，但写锁是排他的。适用场景是读多写少的共享数据结构适合使用 `RWMutex`，读写频率接近时 `Mutex` 更简单且开销更低。
+
+##### 3.2 方案讨论
+
+两种方案的核心差异在于通信方向。
+
+**WebSocket** 提供全双工通道，客户端和服务端可以随时互发消息。适合聊天、协同编辑等需要双向实时交互的场景。代价是连接管理更复杂，需要处理心跳、重连、状态同步。
+
+**SSE** 是单向的服务端推送，基于 HTTP 长连接。实现简单，天然支持断线重连和事件 ID。适合通知推送、数据流等只需服务端向客户端发送消息的场景。
+
+##### 3.3 被指正后的回复
+
+确实，`defer` 的执行时机是函数返回时而非循环迭代结束时，放在循环内部会导致文件句柄持续累积直到函数退出。
+
+修正方案是将循环体内的操作提取为独立函数，或者手动在每次迭代末尾调用 `Close()`：
+
+```go
+for _, path := range paths {
+    f, err := os.Open(path)
+    if err != nil {
+        return err
+    }
+    // 处理文件内容
+    f.Close()
+}
+```

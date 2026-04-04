@@ -14,13 +14,13 @@ class Bangumi(StatesGroup):
     waiting_for_force_dl_ep = State()
     # /set_sub
     waiting_for_sub_input = State()
-    # /search
+    # /search2add
     waiting_for_search_keyword = State()
     # Mikan 手动输入兜底
     waiting_for_mikan_id_manual = State()
     # PikPak encoded_token 手动输入
     waiting_for_pikpak_token = State()
-    # /s /bangumisearch 只读搜索
+    # /search /s /searchbangumi 只读搜索
     waiting_for_bangumisearch_keyword = State()
     # 字幕组多选流程
     waiting_for_sub_manual_input = State()  # 手动输入新字幕组名
@@ -32,6 +32,8 @@ class Bangumi(StatesGroup):
     waiting_for_revoke_ep = State()
     # /upload_ep 格式确认阶段
     waiting_for_upload_confirm = State()
+    # /edit_title 手动编辑标题
+    waiting_for_edit_title_input = State()
 
 
 # 番剧数据结构

@@ -2,16 +2,30 @@
 pikpak_service.py
 ~~~~~~~~~~~~~~~~~
 PikPak 离线下载服务封装。
-支持：
-- 磁力/种子离线下载
-- 下载状态轮询
-- 文件直链获取（用于上传到 Telegram）
-- Token 自动刷新持久化
+
+PikPak 在这里的定位是「死种的备用取回通道」：公开种子没人做种时，
+qBittorrent 会一直停在 metaDL，而 PikPak 云端往往有缓存副本，能直接秒存。
+
+依赖 pikpakapi 的实际接口（不是早期版本那套方法名）：
+- offline_download(file_url, parent_id) -> {"task": {...}}
+- offline_list(size, phase=[...])       -> {"tasks": [...], "next_page_token": ...}
+- offline_file_info(file_id)            -> 单个文件/文件夹的元数据
+- file_list(parent_id=...)              -> 文件夹内容
+- get_download_url(file_id)             -> {"medias": [{"link": {"url": ...}}], "web_content_link": ...}
+- delete_forever([id])
+
+几个容易踩的点：
+1. offline_list 默认只返回 RUNNING + ERROR 两种 phase，COMPLETE 的任务查不到，
+   必须显式把四种 phase 都列出来，否则永远等不到「完成」。
+2. 磁力链转存成功后，file_id 可能指向一个文件夹（种子内含多个文件），
+   get_download_url 对文件夹无效，需要下钻取里面最大的视频文件。
+3. 秒传（云端已有）时接口直接返回 file 而不是 task，没有 task_id 可轮询。
 """
 import asyncio
 import json
 import os
 from typing import Any, Optional
+
 from loguru import logger
 
 try:
@@ -21,23 +35,41 @@ except ImportError:
     _PikPakApi = None  # type: ignore[assignment]
     _PIKPAK_AVAILABLE = False
 
-# alias used in runtime code
 PikPakApi = _PikPakApi
 
-
 TOKEN_FILE = "data/pikpak_token.json"
+FOLDER_FILE = "data/pikpak_folder.json"
+
+# offline_list 必须显式列出全部 phase，否则 COMPLETE 的任务不可见
+_ALL_PHASES = [
+    "PHASE_TYPE_PENDING",
+    "PHASE_TYPE_RUNNING",
+    "PHASE_TYPE_COMPLETE",
+    "PHASE_TYPE_ERROR",
+]
+
+_PHASE_STATUS = {
+    "PHASE_TYPE_PENDING": "running",
+    "PHASE_TYPE_RUNNING": "running",
+    "PHASE_TYPE_COMPLETE": "complete",
+    "PHASE_TYPE_ERROR": "error",
+}
+
+_VIDEO_EXT = (
+    ".mkv", ".mp4", ".m4v", ".avi", ".ts", ".webm", ".mov", ".flv", ".rmvb",
+)
+
+
+def _safe_size(f: dict) -> int:
+    """PikPak 的 size 有时是字符串，比较前统一成 int。"""
+    try:
+        return int(f.get("size") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class PikPakService:
-    """
-    PikPak 离线下载服务。
-    用法：
-        svc = PikPakService(username, password)
-        await svc.login()
-        task_id, file_id = await svc.offline_download(magnet)
-        status = await svc.get_task_status(task_id)
-        url = await svc.get_download_url(file_id)
-    """
+    """PikPak 离线下载服务。"""
 
     def __init__(self, username: str = "", password: str = ""):
         if not _PIKPAK_AVAILABLE:
@@ -45,10 +77,11 @@ class PikPakService:
         self.username = username
         self.password = password
         self._client: Any = None
-        self._folder_id: str = ""  # 番剧下载专用文件夹 ID
+        self._folder_id: str = ""
+        self._last_name: str = ""
 
-    async def _token_refresh_callback(self, client: Any):
-        """Token 刷新后自动保存到文件。"""
+    # ── token 持久化 ────────────────────────────────────────────────
+    def _token_refresh_callback(self, client: Any):
         self._save_token(client)
         logger.debug("PikPak token 已刷新并保存")
 
@@ -57,7 +90,7 @@ class PikPakService:
         try:
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
                 json.dump({"encoded_token": client.encode_token()}, f)
-            logger.debug(f"PikPak token 已保存 | file={TOKEN_FILE}")
+            os.chmod(TOKEN_FILE, 0o600)
         except Exception:
             logger.exception("保存 PikPak token 失败")
 
@@ -71,21 +104,25 @@ class PikPakService:
         return None
 
     async def login(self) -> bool:
-        """登录 PikPak，优先使用缓存 token，失败则用账密重新登录。"""
+        """登录 PikPak，优先缓存 token，失效再用账密。"""
         encoded_token = self._load_token()
-        try:
-            if encoded_token:
+        if encoded_token:
+            try:
                 self._client = PikPakApi(  # type: ignore[misc]
                     encoded_token=encoded_token,
                     token_refresh_callback=self._token_refresh_callback,
                 )
                 self._client.decode_token()
-                # 验证 token 是否有效
                 await self._client.get_quota_info()
                 logger.info("PikPak token 登录成功")
                 return True
-        except Exception:
-            logger.warning("PikPak token 失效，尝试账密重新登录")
+            except Exception:
+                logger.warning("PikPak token 失效，尝试账密重新登录")
+                self._client = None
+
+        if not (self.username and self.password):
+            logger.warning("PikPak 未配置账密，且没有可用 token")
+            return False
 
         try:
             self._client = PikPakApi(  # type: ignore[misc]
@@ -99,13 +136,11 @@ class PikPakService:
             return True
         except Exception:
             logger.exception(f"PikPak 登录失败 | user={self.username}")
+            self._client = None
             return False
 
     async def set_encoded_token(self, encoded_token: str) -> bool:
-        """直接使用 encoded_token 初始化客户端并持久化。
-
-        适用于从其它客户端/浏览器中导出的 token，避免在配置中保存明文密码。
-        """
+        """用浏览器导出的 encoded_token 登录并持久化，避免在配置里存明文密码。"""
         encoded_token = (encoded_token or "").strip()
         if not encoded_token:
             logger.warning("set_encoded_token: 空 token")
@@ -115,7 +150,6 @@ class PikPakService:
                 encoded_token=encoded_token,
                 token_refresh_callback=self._token_refresh_callback,
             )
-            # 验证 token 是否有效
             self._client.decode_token()
             await self._client.get_quota_info()
             self._save_token(self._client)
@@ -126,23 +160,66 @@ class PikPakService:
             self._client = None
             return False
 
+    # ── 文件夹 ────────────────────────────────────────────────────
+    def _folder_cache_path(self) -> str:
+        return FOLDER_FILE
+
+    def _cached_folder(self, name: str) -> str:
+        try:
+            if os.path.exists(FOLDER_FILE):
+                data = json.load(open(FOLDER_FILE, "r", encoding="utf-8"))
+                if data.get("name") == name and data.get("id"):
+                    return data["id"]
+        except Exception:
+            logger.debug("读取 PikPak 文件夹缓存失败")
+        return ""
+
+    def _save_folder(self, name: str, folder_id: str) -> None:
+        try:
+            os.makedirs("data", exist_ok=True)
+            with open(FOLDER_FILE, "w", encoding="utf-8") as f:
+                json.dump({"name": name, "id": folder_id}, f)
+        except Exception:
+            logger.debug("写入 PikPak 文件夹缓存失败")
+
     async def ensure_folder(self, folder_name: str = "TGBangumiBot") -> str:
-        """确保专用下载文件夹存在，返回 folder_id。"""
+        """取回（或创建）专用文件夹 id。重启后复用，不再每次新建。"""
         if self._folder_id:
             return self._folder_id
+        cached = self._cached_folder(folder_name)
+        if cached:
+            self._folder_id = cached
+            return cached
         try:
+            listing = await self._client.file_list(size=200, parent_id=None)
+            for f in listing.get("files", []):
+                if f.get("kind") == "drive#folder" and f.get("name") == folder_name:
+                    self._folder_id = f.get("id", "")
+                    self._save_folder(folder_name, self._folder_id)
+                    logger.info(
+                        f"PikPak 复用已有文件夹 | name={folder_name} id={self._folder_id}"
+                    )
+                    return self._folder_id
             result = await self._client.create_folder(name=folder_name)
-            self._folder_id = result.get("file", {}).get("id", "")
-            logger.info(f"PikPak 文件夹已创建/获取 | name={folder_name} id={self._folder_id}")
+            data = result.get("file") or {}
+            self._folder_id = data.get("id", "")
+            self._save_folder(folder_name, self._folder_id)
+            logger.info(
+                f"PikPak 文件夹已创建 | name={folder_name} id={self._folder_id}"
+            )
             return self._folder_id
         except Exception:
-            logger.exception("创建 PikPak 文件夹失败")
+            logger.exception("准备 PikPak 文件夹失败")
             return ""
 
-    async def offline_download(self, magnet: str, folder_id: str = "") -> tuple[str, str]:
-        """
-        提交离线下载任务。
-        返回 (task_id, file_id)，失败返回 ('', '')。
+    # ── 离线任务 ──────────────────────────────────────────────────
+    async def offline_download(
+        self, magnet: str, folder_id: str = "", name: str = ""
+    ) -> tuple[str, str]:
+        """提交离线下载。
+
+        返回 (task_id, file_id)。秒传时 task_id 为空、file_id 有效。
+        失败返回 ("", "")。
         """
         if not self._client:
             logger.error("PikPak 未登录")
@@ -153,90 +230,353 @@ class PikPakService:
             result = await self._client.offline_download(
                 file_url=magnet,
                 parent_id=folder_id or None,
+                name=name or None,
             )
-            task = result.get("task", {})
-            task_id = task.get("id", "")
-            file_id = task.get("file_id", "")
-            logger.info(f"PikPak 离线下载已提交 | task_id={task_id} file_id={file_id} magnet={magnet[:60]}")
+            task = result.get("task") or {}
+            file_obj = result.get("file") or {}
+            task_id = task.get("id", "") or ""
+            file_id = task.get("file_id", "") or file_obj.get("id", "") or ""
+            if not task_id and not file_id:
+                logger.warning(
+                    f"PikPak 离线下载返回体无法识别 | keys={list(result.keys())}"
+                )
+                return "", ""
+            logger.info(
+                f"PikPak 离线任务已提交 | task_id={task_id} file_id={file_id} "
+                f"magnet={magnet[:60]}"
+            )
             return task_id, file_id
         except Exception:
             logger.exception(f"PikPak 提交离线下载失败 | magnet={magnet[:60]}")
             return "", ""
 
-    async def get_task_status(self, task_id: str) -> dict:
-        """
-        查询离线任务状态。
-        返回 dict，含 status: 'running'|'complete'|'error'|'unknown'
+    async def _list_tasks(self, pages: int = 3) -> list[dict]:
+        """拉取离线任务列表（含全部 phase），最多翻 pages 页。"""
+        tasks: list[dict] = []
+        token = None
+        for _ in range(pages):
+            data = await self._client.offline_list(
+                size=200, next_page_token=token, phase=_ALL_PHASES
+            )
+            tasks.extend(data.get("tasks") or [])
+            token = data.get("next_page_token") or ""
+            if not token:
+                break
+        return tasks
+
+    async def get_task_status(self, task_id: str, file_id: str = "") -> dict:
+        """查询离线任务状态。
+
+        返回 {"status": running|complete|error|not_found|unknown, ...}。
+        任务已从列表消失但文件存在时，判为 complete。
         """
         if not self._client:
             return {"status": "error", "message": "未登录"}
         try:
-            result = await self._client.get_task_list(limit=100)
-            tasks = result.get("tasks", [])
+            tasks = await self._list_tasks()
             for task in tasks:
-                if task.get("id") == task_id:
-                    phase = task.get("phase", "").upper()
-                    name  = task.get("name", "")
-                    prog  = task.get("progress", 0)
-                    file_id = task.get("file_id", "")
-                    if phase == "PHASE_TYPE_COMPLETE":
-                        return {"status": "complete", "file_id": file_id, "name": name, "progress": 100}
-                    elif phase == "PHASE_TYPE_ERROR":
-                        return {"status": "error", "message": task.get("message", "未知错误"), "name": name}
-                    elif phase in ("PHASE_TYPE_RUNNING", "PHASE_TYPE_PENDING"):
-                        return {"status": "running", "progress": prog, "name": name, "file_id": file_id}
-                    else:
-                        return {"status": "unknown", "phase": phase, "name": name}
+                if task.get("id") != task_id:
+                    continue
+                phase = (task.get("phase") or "").upper()
+                name = task.get("name") or ""
+                progress = task.get("progress", 0)
+                fid = task.get("file_id") or file_id
+                status = _PHASE_STATUS.get(phase, "unknown")
+                if status == "complete":
+                    if name:
+                        self._last_name = name
+                    return {
+                        "status": "complete",
+                        "file_id": fid,
+                        "name": name,
+                        "progress": 100,
+                    }
+                if status == "error":
+                    return {
+                        "status": "error",
+                        "message": task.get("message") or "任务失败",
+                        "name": name,
+                    }
+                return {
+                    "status": status,
+                    "phase": phase,
+                    "progress": progress,
+                    "name": name,
+                    "file_id": fid,
+                }
+            # 任务不在列表里：看文件是否已经落盘
+            if file_id:
+                info = await self._client.offline_file_info(file_id=file_id)
+                if info and info.get("id"):
+                    name = info.get("name") or ""
+                    if name:
+                        self._last_name = name
+                    return {
+                        "status": "complete",
+                        "file_id": info.get("id"),
+                        "name": name,
+                        "progress": 100,
+                    }
             return {"status": "not_found"}
         except Exception:
             logger.exception(f"查询 PikPak 任务状态失败 | task_id={task_id}")
             return {"status": "error", "message": "查询失败"}
 
+    async def _resolve_video_file(self, file_id: str) -> tuple[str, str]:
+        """把 file_id 解析成具体的视频文件。
+
+        种子内含多个文件时 PikPak 会建一个文件夹，直链接口对文件夹无效，
+        这里下钻一层取最大的视频文件。
+        """
+        try:
+            info = await self._client.offline_file_info(file_id=file_id)
+        except Exception:
+            logger.exception(f"PikPak 文件信息读取失败 | file_id={file_id}")
+            return file_id, ""
+        if not info:
+            return file_id, ""
+        if info.get("kind") != "drive#folder":
+            return info.get("id", file_id), info.get("name", "")
+        try:
+            listing = await self._client.file_list(size=500, parent_id=file_id)
+            files = [
+                f
+                for f in listing.get("files", [])
+                if f.get("kind") == "drive#file"
+            ]
+            if not files:
+                return file_id, info.get("name", "")
+            videos = [
+                f
+                for f in files
+                if str(f.get("name", "")).lower().endswith(_VIDEO_EXT)
+            ]
+            pool = videos or files
+            best = max(pool, key=lambda f: int(f.get("size") or 0))
+            logger.info(
+                f"PikPak 文件夹下钻 | folder={info.get('name')} "
+                f"files={len(files)} pick={best.get('name')}"
+            )
+            return best.get("id", file_id), best.get("name", "")
+        except Exception:
+            logger.exception(f"PikPak 文件夹遍历失败 | file_id={file_id}")
+            return file_id, info.get("name", "")
+
     async def wait_for_completion(
         self,
         task_id: str,
-        poll_interval: int = 30,
-        timeout: int = 7200,
+        file_id: str = "",
+        poll_interval: int = 20,
+        timeout: int = 3600,
     ) -> tuple[bool, str]:
-        """
-        轮询等待离线任务完成。
-        返回 (success, file_id)。
-        """
+        """轮询等待离线任务完成，返回 (success, 视频文件 file_id)。"""
+        if task_id:
+            logger.info(f"PikPak 等待下载完成 | task_id={task_id} timeout={timeout}s")
         elapsed = 0
-        logger.info(f"PikPak 等待下载完成 | task_id={task_id} timeout={timeout}s")
-        while elapsed < timeout:
-            status = await self.get_task_status(task_id)
+        last = ""
+        while True:
+            if task_id:
+                status = await self.get_task_status(task_id, file_id)
+            else:
+                status = await self.get_task_status("", file_id)
             s = status.get("status")
             if s == "complete":
-                file_id = status.get("file_id", "")
-                logger.info(f"PikPak 下载完成 | task_id={task_id} file_id={file_id}")
-                return True, file_id
-            elif s == "error":
-                logger.error(f"PikPak 下载失败 | task_id={task_id} msg={status.get('message')}")
+                fid = status.get("file_id") or file_id
+                if not fid:
+                    logger.error(f"PikPak 完成但没有 file_id | task_id={task_id}")
+                    return False, ""
+                video_id, video_name = await self._resolve_video_file(fid)
+                if video_name:
+                    self._last_name = video_name
+                logger.info(
+                    f"PikPak 下载完成 | task_id={task_id} file_id={video_id} "
+                    f"name={video_name or self._last_name}"
+                )
+                return True, video_id
+            if s == "error":
+                logger.error(
+                    f"PikPak 下载失败 | task_id={task_id} msg={status.get('message')}"
+                )
                 return False, ""
-            else:
-                prog = status.get("progress", 0)
-                logger.debug(f"PikPak 下载中 | task_id={task_id} progress={prog}% elapsed={elapsed}s")
+            if s in ("not_found", "unknown"):
+                logger.error(
+                    f"PikPak 任务状态异常 | task_id={task_id} status={s} "
+                    f"phase={status.get('phase')}"
+                )
+                return False, ""
+            prog = status.get("progress", 0)
+            if prog != last:
+                logger.debug(
+                    f"PikPak 下载中 | task_id={task_id} progress={prog} elapsed={elapsed}s"
+                )
+                last = prog
+            if elapsed >= timeout:
+                logger.error(f"PikPak 等待超时 | task_id={task_id} timeout={timeout}s")
+                return False, ""
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
-        logger.error(f"PikPak 等待超时 | task_id={task_id} timeout={timeout}s")
-        return False, ""
+
+    async def resolve_share_link(self, url: str, timeout: int = 25) -> str:
+        """把 keepshare 之类的跳转链接解析成 mypikpak 分享链接。
+
+        Mikan 每集行里的「在线观看」就是这种链接，服务器会 302 到
+        https://mypikpak.com/s/<share_id>，不需要 KeepShare 账号。
+        """
+        import aiohttp
+
+        if not url:
+            return ""
+        if "mypikpak.com/s/" in url:
+            return url
+        try:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=timeout)
+            ) as session:
+                async with session.get(
+                    url, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}
+                ) as resp:
+                    final = str(resp.url)
+                    if "mypikpak.com/s/" in final:
+                        return final
+                    logger.warning(
+                        f"keepshare 未跳转到分享页 | status={resp.status} final={final[:100]}"
+                    )
+                    return ""
+        except Exception:
+            logger.exception(f"解析分享链接失败 | url={url[:100]}")
+            return ""
+
+    @staticmethod
+    def _pick_video(files: list) -> dict:
+        videos = [
+            f
+            for f in files
+            if str(f.get("name", "")).lower().endswith(_VIDEO_EXT)
+            and f.get("kind", "drive#file") == "drive#file"
+        ]
+        pool = videos or [f for f in files if f.get("kind") == "drive#file"]
+        if not pool:
+            return {}
+        return max(pool, key=lambda f: _safe_size(f))
+
+    async def _share_root_files(self, share_id: str, token: str) -> list:
+        """列出分享根目录；只有一个文件夹时下钻一层。"""
+        info = await self._client.get_share_info(
+            f"https://mypikpak.com/s/{share_id}", None
+        )
+        files = (info or {}).get("files") if isinstance(info, dict) else None
+        if not files:
+            return []
+        for _ in range(2):
+            if any(f.get("kind") == "drive#file" for f in files):
+                break
+            folders = [f for f in files if f.get("kind") == "drive#folder"]
+            if not folders:
+                break
+            detail = await self._client.get_share_folder(
+                share_id, token, parent_id=folders[0].get("id")
+            )
+            files = (detail or {}).get("files") or []
+        return files
+
+    async def save_share_to_drive(
+        self, share_link: str, folder_id: str = "", poll_timeout: int = 120
+    ) -> tuple[str, str]:
+        """把分享里的视频转存到自己的云盘，返回 (file_id, name)。
+
+        PikPak 的转存是服务端拷贝，不消耗离线配额，也不需要重新做种。
+        """
+        if not self._client:
+            logger.error("PikPak 未登录，无法转存分享")
+            return "", ""
+        try:
+            info = await self._client.get_share_info(share_link, None)
+            if not isinstance(info, dict):
+                logger.warning(f"分享信息异常 | share_link={share_link[:80]}")
+                return "", ""
+            share = info.get("share") or {}
+            share_id = share.get("id") or ""
+            token = info.get("pass_code_token") or ""
+            if not share_id:
+                m = __import__("re").search(r"/s/([^/?]+)", share_link)
+                share_id = m.group(1) if m else ""
+            if not share_id:
+                logger.warning(f"分享链接无法解析 share_id | {share_link[:80]}")
+                return "", ""
+
+            files = (info.get("files") or []) if info.get("files") else []
+            if not any(f.get("kind", "drive#file") == "drive#file" for f in files):
+                files = await self._share_root_files(share_id, token)
+            pick = self._pick_video(files)
+            if not pick:
+                logger.warning(
+                    f"分享里没有可用的视频文件 | share_id={share_id} "
+                    f"files={len(files)}"
+                )
+                return "", ""
+
+            target_name = pick.get("name", "")
+            await self._client.restore(share_id, token, [pick.get("id")])
+            logger.info(
+                f"PikPak 已请求转存 | share_id={share_id} name={target_name}"
+            )
+
+            # 转存是异步的，轮询 My Pack 根目录等文件落地
+            deadline = poll_timeout
+            waited = 0
+            new_id = ""
+            while waited <= deadline:
+                listing = await self._client.file_list(size=200, parent_id=None)
+                for f in listing.get("files", []):
+                    if f.get("name") == target_name and f.get("kind") == "drive#file":
+                        new_id = f.get("id", "")
+                        break
+                if new_id:
+                    break
+                await asyncio.sleep(3)
+                waited += 3
+            if not new_id:
+                logger.warning(f"转存后未在根目录找到文件 | name={target_name}")
+                return "", ""
+
+            if folder_id:
+                try:
+                    await self._client.file_batch_move([new_id], to_parent_id=folder_id)
+                except Exception:
+                    logger.debug("转存文件移动到专用文件夹失败，留在根目录")
+
+            video_id, video_name = await self._resolve_video_file(new_id)
+            if video_name:
+                self._last_name = video_name
+            logger.info(
+                f"PikPak 转存完成 | file_id={video_id} name={video_name or target_name}"
+            )
+            return video_id, video_name or target_name
+        except Exception:
+            logger.exception(f"PikPak 转存分享失败 | {share_link[:80]}")
+            return "", ""
 
     async def get_download_url(self, file_id: str) -> str:
-        """获取文件直链（用于下载后上传到 Telegram）。"""
+        """取直链。优先 medias 的流式链接，退化到 web_content_link。"""
         if not self._client or not file_id:
             return ""
         try:
-            result = await self._client.get_download_url(file_id)
-            url = result.get("web_content_link") or result.get("download_url") or ""
-            logger.debug(f"PikPak 直链获取成功 | file_id={file_id} url={url[:60]}")
+            result = await self._client.get_download_url(file_id=file_id)
+            for media in result.get("medias") or []:
+                url = ((media or {}).get("link") or {}).get("url") or ""
+                if url:
+                    return url
+            url = result.get("web_content_link") or ""
+            if not url:
+                logger.warning(
+                    f"PikPak 直链为空 | file_id={file_id} keys={list(result.keys())}"
+                )
             return url
         except Exception:
             logger.exception(f"获取 PikPak 直链失败 | file_id={file_id}")
             return ""
 
     async def delete_file(self, file_id: str) -> bool:
-        """删除 PikPak 上的文件（上传完成后清理）。"""
         if not self._client or not file_id:
             return False
         try:
@@ -248,16 +588,41 @@ class PikPakService:
             return False
 
     async def get_file_info(self, file_id: str) -> dict:
-        """获取文件信息（文件名、大小等）。"""
         if not self._client or not file_id:
             return {}
         try:
-            result = await self._client.get_file_list(parent_id=file_id, limit=1)
-            files = result.get("files", [])
-            return files[0] if files else {}
+            return await self._client.offline_file_info(file_id=file_id) or {}
         except Exception:
             logger.exception(f"获取 PikPak 文件信息失败 | file_id={file_id}")
             return {}
+
+    async def quota(self) -> dict:
+        if not self._client:
+            return {}
+        try:
+            return await self._client.get_quota_info() or {}
+        except Exception:
+            logger.exception("读取 PikPak 空间信息失败")
+            return {}
+
+    async def close(self) -> None:
+        client = self._client
+        if client is None:
+            return
+        closer = getattr(client, "close", None) or getattr(
+            client, "aclose", None
+        )
+        try:
+            if closer:
+                r = closer()
+                if hasattr(r, "__await__"):
+                    await r
+        except Exception:
+            logger.debug("关闭 PikPak 客户端失败")
+
+    @property
+    def last_name(self) -> str:
+        return self._last_name
 
     @property
     def is_available(self) -> bool:

@@ -16,3 +16,8 @@ config.local.json
 
 # Runtime data (keep data/ directory, ignore user-specific state)
 data/bangumis.json
+
+# PikPak runtime/token files
+data/pikpak_token.json
+data/pikpak_folder.json
+data/*.bak

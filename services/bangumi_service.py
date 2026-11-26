@@ -169,6 +169,7 @@ class BangumiService:
         qbt_poll_interval: int = 30,
         qbt_poll_timeout: int = 7200,
         admin_id: int = 0,
+        strict_subgroup: bool = False,
     ):
         self.data_dir = data_dir
         self.bangumis_file = os.path.join(data_dir, bangumis_file)
@@ -183,6 +184,8 @@ class BangumiService:
         self.qbt_poll_interval = qbt_poll_interval
         self.qbt_poll_timeout = qbt_poll_timeout
         self._admin_id = admin_id
+        # 严格字幕组模式：只接受订阅里列出的字幕组，不做跨组兜底
+        self.strict_subgroup = bool(strict_subgroup)
 
         self.bangumis = self._load_bangumis()
 
@@ -1021,6 +1024,10 @@ class BangumiService:
                 return False
             torrent_hash = match.group(1).upper()
 
+            if torrent_hash in (self.bangumis.get(str(bgm_id), {}).get("bad_hashes") or []):
+                logger.debug(f"跳过已知死种 | hash={torrent_hash[:8]}…")
+                return False
+
             if not title:
                 title = "未知标题"
 
@@ -1068,130 +1075,102 @@ class BangumiService:
             season = bgm_data.get("season") or ""
             season_text = f"#{year}年{season}季" if year and season else ""
 
-            # ── 等待下载完成并上传到文件频道 ───────────────────────────────────
+            # ── 下载：qBittorrent 优先，失败才用 PikPak 兜底 ─────────────────
+            # PikPak 有账号风控与配额成本，只有 qBT 确实拿不到文件时才动用。
             file_msg_id = 0
-            use_pikpak = (
+            got_path = ""
+            got_name = ""
+            pikpak_enabled = (
                 bool(entry.get("pikpak_enabled")) and pikpak_service is not None
             )
-            if use_pikpak:
-                if not pikpak_service.is_available:
-                    ok = await pikpak_service.login()
-                    if not ok:
-                        logger.warning("PikPak 登录失败，回退到 qBittorrent")
-                        use_pikpak = False
 
-            if use_pikpak:
-                task_id, file_id = await pikpak_service.offline_download(magnet)
-                if not task_id:
-                    logger.warning("PikPak 提交离线下载失败，回退到 qBittorrent")
-                    use_pikpak = False
-                else:
-                    ok, file_id = await pikpak_service.wait_for_completion(task_id)
-                    if ok and file_id:
-                        status = await pikpak_service.get_task_status(task_id)
-                        file_name = status.get("name") or title
-                        url = await pikpak_service.get_download_url(file_id)
-                        if url:
-                            file_path = await self._download_url_to_file(url, file_name)
-                            if file_path and os.path.exists(file_path):
-                                filename = os.path.basename(file_path)
-                                file_msg_id = await self._upload_video_to_file_channel(
-                                    bot,
-                                    file_channel,
-                                    file_path,
-                                    filename,
-                                    bgm_id,
-                                    bgm_data,
-                                    entry,
-                                    nowep,
-                                    ep_count,
-                                    mainname,
-                                    nametag,
-                                    sub,
-                                    sublang,
-                                    fmt_list,
-                                    season_text,
-                                    title,
-                                )
-                                try:
-                                    os.remove(file_path)
-                                    logger.info(f"本地文件已删除 | path={file_path}")
-                                except Exception:
-                                    logger.exception(
-                                        f"删除本地文件失败 | path={file_path}"
-                                    )
-                            else:
-                                logger.warning(
-                                    f"PikPak 文件下载失败，跳过上传 | task_id={task_id}"
-                                )
-                        else:
-                            logger.warning(
-                                f"PikPak 获取直链失败，跳过上传 | file_id={file_id}"
-                            )
-                        await pikpak_service.delete_file(file_id)
-                    else:
-                        logger.warning(f"PikPak 下载未完成或失败 | task_id={task_id}")
-                        self._enqueue_retry(bgm_id, magnet, title)
-
-            if not use_pikpak:
-                if qbittorrent_service:
-                    qbittorrent_service.add_torrent(magnet)
-                    ok, file_path, filename = await self._wait_for_download(
-                        torrent_hash, qbittorrent_service
+            if qbittorrent_service:
+                qbittorrent_service.add_torrent(magnet)
+                ok, file_path, filename = await self._wait_for_download(
+                    torrent_hash, qbittorrent_service
+                )
+                if ok and file_path and os.path.exists(file_path):
+                    got_path, got_name = file_path, filename
+                    self._update_entry_from_torrent_info(entry, filename)
+                    qbittorrent_service.delete_torrent(
+                        torrent_hash, delete_files=False
                     )
-                    if ok and file_path and os.path.exists(file_path):
-                        # 这里 filename 是种子内真实文件名，更适合作为解析和展示依据
-                        self._update_entry_from_torrent_info(entry, filename)
-                        file_msg_id = await self._upload_video_to_file_channel(
-                            bot,
-                            file_channel,
-                            file_path,
-                            filename,
-                            bgm_id,
-                            bgm_data,
-                            entry,
-                            nowep,
-                            ep_count,
-                            mainname,
-                            nametag,
-                            sub,
-                            sublang,
-                            fmt_list,
-                            season_text,
-                            title,
-                        )
-                        # 上传完成后删除本地文件和种子
-                        try:
-                            os.remove(file_path)
-                            logger.info(f"本地文件已删除 | path={file_path}")
-                        except Exception:
-                            logger.exception(f"删除本地文件失败 | path={file_path}")
+                else:
+                    logger.warning(
+                        f"qBittorrent 未取到文件 | hash={torrent_hash[:8]}… "
+                        f"pikpak_enabled={pikpak_enabled}"
+                    )
+                    try:
                         qbittorrent_service.delete_torrent(
-                            torrent_hash, delete_files=False
+                            torrent_hash, delete_files=True
                         )
-                    else:
-                        logger.warning(
-                            f"下载未完成或文件不存在，跳过上传 | hash={torrent_hash[:8]}…"
-                        )
-                        self._enqueue_retry(bgm_id, magnet, title)
-                else:
-                    # 无 qbt，仅发文字到文件频道
-                    file_msg_id = await self._send_file_channel_text(
-                        bot,
-                        file_channel,
-                        bgm_id,
-                        bgm_data,
-                        entry,
-                        nowep,
-                        ep_count,
-                        mainname,
-                        nametag,
-                        sub,
-                        sublang,
-                        fmt_list,
-                        season_text,
-                        title,
-                    )
+                    except Exception:
+                        logger.exception("清理失败种子异常")
+
+            if not got_path and pikpak_enabled:
+                logger.info(
+                    f"qBittorrent 未拿到文件，改用 PikPak 兜底 | "
+                    f"hash={torrent_hash[:8]}…"
+                )
+                got_path, got_name = await self._fetch_via_pikpak(
+                    pikpak_service, row, magnet, title
+                )
+
+            if got_path and os.path.exists(got_path):
+                file_msg_id = await self._upload_video_to_file_channel(
+                    bot,
+                    file_channel,
+                    got_path,
+                    got_name or os.path.basename(got_path),
+                    bgm_id,
+                    bgm_data,
+                    entry,
+                    nowep,
+                    ep_count,
+                    mainname,
+                    nametag,
+                    sub,
+                    sublang,
+                    fmt_list,
+                    season_text,
+                    title,
+                )
+                try:
+                    os.remove(got_path)
+                    logger.info(f"本地文件已删除 | path={got_path}")
+                except Exception:
+                    logger.exception(f"删除本地文件失败 | path={got_path}")
+            elif not qbittorrent_service and not pikpak_enabled:
+                # 既没有 qBT 也没开 PikPak：只能发文字占位
+                file_msg_id = await self._send_file_channel_text(
+                    bot,
+                    file_channel,
+                    bgm_id,
+                    bgm_data,
+                    entry,
+                    nowep,
+                    ep_count,
+                    mainname,
+                    nametag,
+                    sub,
+                    sublang,
+                    fmt_list,
+                    season_text,
+                    title,
+                )
+            else:
+                logger.warning(
+                    f"qBittorrent 与 PikPak 都未取到文件，本集跳过 | "
+                    f"hash={torrent_hash[:8]}…"
+                )
+                self._mark_bad_hash(bgm_id, torrent_hash)
+                self._enqueue_retry(
+                    bgm_id,
+                    magnet,
+                    title,
+                    self._extract_keepshare_link(row),
+                )
+                return False
 
             # 记录文件频道消息 ID
             if file_msg_id:
@@ -1409,115 +1388,85 @@ class BangumiService:
             season_text = f"#{year}年{season}季" if year and season else ""
 
             file_msg_id = 0
-            use_pikpak = bool(info.get("pikpak_enabled")) and pikpak_service is not None
-            if use_pikpak:
-                if not pikpak_service.is_available:
-                    ok2 = await pikpak_service.login()
-                    if not ok2:
-                        logger.warning("RSS: PikPak 登录失败，回退 qBT")
-                        use_pikpak = False
-            if use_pikpak:
-                task_id, file_id = await pikpak_service.offline_download(magnet)
-                if not task_id:
-                    logger.warning(f"RSS: PikPak 提交失败 | bgm_id={bgm_id}")
-                    self._enqueue_retry(bgm_id, magnet, title)
-                    use_pikpak = False
-                else:
-                    dl_ok, file_id = await pikpak_service.wait_for_completion(task_id)
-                    if dl_ok and file_id:
-                        status2 = await pikpak_service.get_task_status(task_id)
-                        file_name = status2.get("name") or title
-                        dl_url = await pikpak_service.get_download_url(file_id)
-                        if dl_url:
-                            file_path = await self._download_url_to_file(
-                                dl_url, file_name
-                            )
-                            if file_path and os.path.exists(file_path):
-                                filename = os.path.basename(file_path)
-                                file_msg_id = await self._upload_video_to_file_channel(
-                                    bot,
-                                    file_channel,
-                                    file_path,
-                                    filename,
-                                    bgm_id,
-                                    bgm_data,
-                                    info,
-                                    nowep,
-                                    ep_count,
-                                    mainname,
-                                    nametag,
-                                    sub,
-                                    sublang,
-                                    fmt_list,
-                                    season_text,
-                                    title,
-                                )
-                                try:
-                                    os.remove(file_path)
-                                except Exception:
-                                    logger.exception(
-                                        f"RSS: 删除本地文件失败 | path={file_path}"
-                                    )
-                        await pikpak_service.delete_file(file_id)
-                    else:
-                        logger.warning(f"RSS: PikPak 下载失败 | bgm_id={bgm_id}")
-                        self._enqueue_retry(bgm_id, magnet, title)
-            if not use_pikpak:
-                if qbittorrent_service:
-                    qbittorrent_service.add_torrent(magnet)
-                    dl_ok, file_path, filename = await self._wait_for_download(
-                        torrent_hash, qbittorrent_service
+            got_path = ""
+            got_name = ""
+            pikpak_enabled = (
+                bool(info.get("pikpak_enabled")) and pikpak_service is not None
+            )
+
+            if qbittorrent_service:
+                qbittorrent_service.add_torrent(magnet)
+                dl_ok, file_path, filename = await self._wait_for_download(
+                    torrent_hash, qbittorrent_service
+                )
+                if dl_ok and file_path and os.path.exists(file_path):
+                    got_path, got_name = file_path, filename
+                    qbittorrent_service.delete_torrent(
+                        torrent_hash, delete_files=False
                     )
-                    if dl_ok and file_path and os.path.exists(file_path):
-                        file_msg_id = await self._upload_video_to_file_channel(
-                            bot,
-                            file_channel,
-                            file_path,
-                            filename,
-                            bgm_id,
-                            bgm_data,
-                            info,
-                            nowep,
-                            ep_count,
-                            mainname,
-                            nametag,
-                            sub,
-                            sublang,
-                            fmt_list,
-                            season_text,
-                            title,
-                        )
-                        try:
-                            os.remove(file_path)
-                        except Exception:
-                            logger.exception(
-                                f"RSS: 删除本地文件失败 | path={file_path}"
-                            )
+                else:
+                    logger.warning(
+                        f"RSS: qBT 未取到文件 | bgm_id={bgm_id} "
+                        f"hash={torrent_hash[:8]}…"
+                    )
+                    try:
                         qbittorrent_service.delete_torrent(
-                            torrent_hash, delete_files=False
+                            torrent_hash, delete_files=True
                         )
-                    else:
-                        logger.warning(
-                            f"RSS: qBT 下载失败 | bgm_id={bgm_id} hash={torrent_hash[:8]}…"
-                        )
-                        self._enqueue_retry(bgm_id, magnet, title)
-                else:
-                    file_msg_id = await self._send_file_channel_text(
-                        bot,
-                        file_channel,
-                        bgm_id,
-                        bgm_data,
-                        info,
-                        nowep,
-                        ep_count,
-                        mainname,
-                        nametag,
-                        sub,
-                        sublang,
-                        fmt_list,
-                        season_text,
-                        title,
-                    )
+                    except Exception:
+                        logger.exception("RSS: 清理失败种子异常")
+
+            if not got_path and pikpak_enabled:
+                logger.info(f"RSS: qBT 未拿到文件，改用 PikPak 兜底 | bgm_id={bgm_id}")
+                got_path, got_name = await self._fetch_via_pikpak(
+                    pikpak_service, None, magnet, title
+                )
+
+            if got_path and os.path.exists(got_path):
+                file_msg_id = await self._upload_video_to_file_channel(
+                    bot,
+                    file_channel,
+                    got_path,
+                    got_name or os.path.basename(got_path),
+                    bgm_id,
+                    bgm_data,
+                    info,
+                    nowep,
+                    ep_count,
+                    mainname,
+                    nametag,
+                    sub,
+                    sublang,
+                    fmt_list,
+                    season_text,
+                    title,
+                )
+                try:
+                    os.remove(got_path)
+                except Exception:
+                    logger.exception(f"RSS: 删除本地文件失败 | path={got_path}")
+            elif not qbittorrent_service and not pikpak_enabled:
+                file_msg_id = await self._send_file_channel_text(
+                    bot,
+                    file_channel,
+                    bgm_id,
+                    bgm_data,
+                    info,
+                    nowep,
+                    ep_count,
+                    mainname,
+                    nametag,
+                    sub,
+                    sublang,
+                    fmt_list,
+                    season_text,
+                    title,
+                )
+            else:
+                logger.warning(
+                    f"RSS: qBT 与 PikPak 都未取到文件 | bgm_id={bgm_id}"
+                )
+                self._enqueue_retry(bgm_id, magnet, title)
 
             if file_msg_id:
                 ep_message_ids = info.setdefault("ep_message_ids", {})
@@ -1619,11 +1568,149 @@ class BangumiService:
     _RETRY_DELAYS = [0, 1800, 7200]  # 立即, 30min, 2h（秒）
     _RETRY_MAX = 3
 
-    def _enqueue_retry(self, bgm_id: str, magnet: str, title: str) -> None:
-        """将失败任务加入重试队列。"""
+    def _mark_bad_hash(self, bgm_id: str, torrent_hash: str) -> None:
+        """记录判定为死种的 hash，后续轮次跳过。"""
         entry = self.bangumis.get(str(bgm_id))
         if not entry:
             return
+        bad: list = entry.setdefault("bad_hashes", [])
+        if torrent_hash not in bad:
+            bad.append(torrent_hash)
+            if len(bad) > 200:
+                del bad[: len(bad) - 200]
+            logger.info(f"记录死种 | bgm_id={bgm_id} hash={torrent_hash[:8]}…")
+
+    async def _upload_retried_episode(
+        self,
+        bgm_id,
+        entry: dict,
+        torrent_hash: str,
+        title: str,
+        file_path: str,
+        filename: str,
+        bot,
+        radio_channel,
+        file_channel,
+    ) -> int:
+        """重试拿到文件后补做上传与状态推进。
+
+        原先重试成功只是把条目移出队列，文件既不传也不记账，
+        等于这一集被静默丢掉。
+        """
+        try:
+            bgm_data = await self.get_bangumi_info(str(bgm_id)) or {}
+        except Exception:
+            logger.exception(f"重试上传：获取番剧信息失败 | bgm_id={bgm_id}")
+            bgm_data = {}
+
+        try:
+            ti = parse_torrent_title(title)
+            ep_no = ti.ep_start if 0 < ti.ep_start < 1000 else int(entry.get("nowep") or 1)
+        except Exception:
+            ep_no = int(entry.get("nowep") or 1)
+
+        ep_count = entry.get("ep") or bgm_data.get("episodes") or 0
+        mainname = (
+            entry.get("mainname")
+            or bgm_data.get("name_cn")
+            or bgm_data.get("name")
+            or title
+        )
+        nametag = entry.get("nametag") or []
+        subs_list = entry.get("subs") or (
+            [entry["sub"]] if entry.get("sub") else []
+        )
+        sub = subs_list[0] if subs_list else ""
+        sublang = entry.get("sublang") or ["CHS"]
+        fmt_list = entry.get("format") or ["MP4", "H264", "AAC"]
+        year = (bgm_data.get("air_date") or "").split("-")[0]
+        season = bgm_data.get("season") or ""
+        season_text = f"#{year}年{season}季" if year and season else ""
+
+        msg_id = 0
+        try:
+            msg_id = await self._upload_video_to_file_channel(
+                bot,
+                file_channel,
+                file_path,
+                filename,
+                bgm_id,
+                bgm_data,
+                entry,
+                ep_no,
+                ep_count,
+                mainname,
+                nametag,
+                sub,
+                sublang,
+                fmt_list,
+                season_text,
+                title,
+            )
+        except Exception:
+            logger.exception(f"重试上传文件频道失败 | bgm_id={bgm_id}")
+
+        if not msg_id:
+            try:
+                os.remove(file_path)
+            except Exception:
+                logger.debug("清理重试文件失败")
+            return 0
+
+        sent: list = entry.setdefault("sent_hashes", [])
+        if torrent_hash and torrent_hash not in sent:
+            sent.append(torrent_hash)
+        entry["nowep"] = max(int(entry.get("nowep") or 0), ep_no)
+        if torrent_hash:
+            entry["last_sent_hash"] = torrent_hash
+        entry.setdefault("ep_message_ids", {})[str(ep_no)] = msg_id
+        self._save_bangumis()
+
+        try:
+            episodes = await self.fetch_episodes(str(bgm_id))
+            if radio_channel:
+                await self._push_radio_channel(
+                    bot,
+                    radio_channel,
+                    file_channel,
+                    str(bgm_id),
+                    bgm_data,
+                    entry,
+                    episodes,
+                )
+        except Exception:
+            logger.exception(f"重试回刷合集频道失败 | bgm_id={bgm_id}")
+
+        try:
+            os.remove(file_path)
+            logger.info(f"本地文件已删除 | path={file_path}")
+        except Exception:
+            logger.exception(f"删除本地文件失败 | path={file_path}")
+        return msg_id
+
+    def _enqueue_retry(
+        self, bgm_id: str, magnet: str, title: str, keepshare: str = ""
+    ) -> None:
+        """将失败任务加入重试队列。
+
+        进度在下载前就已写入（sent_hashes / nowep），失败时必须回滚，
+        否则下一轮会直接跳过这一集，进度虚高。
+        """
+        entry = self.bangumis.get(str(bgm_id))
+        if not entry:
+            return
+        m = re.search(r"btih:([0-9a-fA-F]{40,64})", magnet or "", re.IGNORECASE)
+        if m:
+            h = m.group(1).upper()
+            sent: list = entry.get("sent_hashes") or []
+            if h in sent:
+                sent.remove(h)
+                entry["nowep"] = max(0, int(entry.get("nowep") or 1) - 1)
+                if (entry.get("last_sent_hash") or "").upper() == h:
+                    entry["last_sent_hash"] = sent[-1] if sent else ""
+                logger.info(
+                    f"下载失败，回滚进度 | bgm_id={bgm_id} hash={h[:8]}… nowep={entry['nowep']}"
+                )
         queue: list = entry.setdefault("retry_queue", [])
         # 避免同一 magnet 重复入队
         for item in queue:
@@ -1693,47 +1780,88 @@ class BangumiService:
             # 执行重试
             magnet = item.get("magnet") or ""
             title = item.get("title") or ""
+            if self.strict_subgroup:
+                keys = [
+                    x.strip().lower()
+                    for x in (entry.get("subs") or [])
+                    if str(x).strip()
+                ]
+                if keys and not any(k in title.lower() for k in keys):
+                    logger.info(
+                        f"严格字幕组模式：丢弃非指定字幕组的重试 | bgm_id={bgm_id} "
+                        f"title={title!r}"
+                    )
+                    continue
             logger.info(
                 f"开始重试下载 | bgm_id={bgm_id} title={title!r} attempt={retries + 1}"
             )
             ok = False
+            file_path = ""
+            filename = ""
+            torrent_hash = ""
             try:
                 match = re.search(r"btih:([0-9a-fA-F]{40,64})", magnet, re.IGNORECASE)
                 if not match:
                     logger.error(f"重试队列磁力链接无效 | magnet={magnet[:60]}")
                     continue
                 torrent_hash = match.group(1).upper()
-                use_pikpak = (
-                    bool(entry.get("pikpak_enabled")) and pikpak_service is not None
-                )
-                if use_pikpak:
-                    task_id, file_id = await pikpak_service.offline_download(magnet)
-                    if task_id:
-                        dl_ok, file_id = await pikpak_service.wait_for_completion(
-                            task_id
-                        )
-                        ok = dl_ok and bool(file_id)
-                    if not ok:
-                        logger.warning(
-                            f"重试 PikPak 失败 | bgm_id={bgm_id} attempt={retries + 1}"
-                        )
-                if not use_pikpak and qbittorrent_service:
+                # 重试同样 qBT 优先，PikPak 只做兜底
+                if qbittorrent_service:
                     qbittorrent_service.add_torrent(magnet)
-                    dl_ok, _fp, _fn = await self._wait_for_download(
+                    dl_ok, fp, fn = await self._wait_for_download(
                         torrent_hash, qbittorrent_service
                     )
-                    ok = dl_ok
-                    if not ok:
+                    if dl_ok and fp and os.path.exists(fp):
+                        file_path, filename = fp, fn
+                        ok = True
+                    else:
                         logger.warning(
                             f"重试 qBT 下载失败 | bgm_id={bgm_id} attempt={retries + 1}"
                         )
+                        try:
+                            qbittorrent_service.delete_torrent(
+                                torrent_hash, delete_files=True
+                            )
+                        except Exception:
+                            logger.exception("重试清理失败种子异常")
+                if not ok:
+                    use_pikpak = (
+                        bool(entry.get("pikpak_enabled"))
+                        and pikpak_service is not None
+                    )
+                    if use_pikpak:
+                        file_path, filename = await self._fetch_via_pikpak(
+                            pikpak_service,
+                            None,
+                            magnet,
+                            title,
+                            keepshare=item.get("keepshare") or "",
+                        )
+                        ok = bool(file_path and os.path.exists(file_path))
+                        if not ok:
+                            logger.warning(
+                                f"重试 PikPak 也没取到文件 | bgm_id={bgm_id} "
+                                f"attempt={retries + 1}"
+                            )
             except Exception:
                 logger.exception(
                     f"重试下载异常 | bgm_id={bgm_id} title={title!r} attempt={retries + 1}"
                 )
-            if ok:
+            if ok and file_path:
+                await self._upload_retried_episode(
+                    bgm_id,
+                    entry,
+                    torrent_hash,
+                    title,
+                    file_path,
+                    filename or os.path.basename(file_path),
+                    bot,
+                    radio_channel,
+                    file_channel,
+                )
                 logger.info(
-                    f"重试成功 | bgm_id={bgm_id} title={title!r} attempt={retries + 1}"
+                    f"重试成功并已推送 | bgm_id={bgm_id} title={title!r} "
+                    f"attempt={retries + 1}"
                 )
                 # 不 append keep，相当于从队列移除
             else:
@@ -1865,6 +1993,51 @@ class BangumiService:
             title = tds[1].get_text(strip=True) if len(tds) > 1 else ""
         return title
 
+    def _pick_rows_for_episode(self, rows_all: list, info: dict, target_ep: int) -> list:
+        """为指定集数挑选候选行。
+
+        strict_subgroup=True 时只保留订阅里列出的字幕组，且不做跨组兜底；
+        关闭时按「配置的字幕组优先、其他组排后」排序，作为默认行为。
+        合集包一律排除：整季重推会破坏进度。
+        """
+        subs_raw = info.get("subs") or []
+        if not subs_raw:
+            old_sub = (info.get("sub") or "").strip()
+            subs_raw = [old_sub] if old_sub else []
+        subs_keys = [x.strip().lower() for x in subs_raw if x.strip()]
+
+        pool = rows_all
+        if self.strict_subgroup and subs_keys:
+            pool = [
+                r
+                for r in rows_all
+                if any(k in (self._row_title(r) or "").lower() for k in subs_keys)
+            ]
+            if not pool:
+                logger.info(
+                    f"严格字幕组模式：第 {target_ep} 集无指定字幕组种子 | subs={subs_keys}"
+                )
+                return []
+
+        picked: list[tuple[int, object]] = []
+        for row in pool:
+            title = self._row_title(row)
+            if not title:
+                continue
+            try:
+                ti = parse_torrent_title(title)
+            except Exception:
+                continue
+            if ti.is_batch:
+                continue
+            if not episode_matches(ti, target_ep):
+                continue
+            rank = 0 if any(k in title.lower() for k in subs_keys) else 1
+            picked.append((rank, row))
+
+        picked.sort(key=lambda x: x[0])
+        return [r for _, r in picked]
+
     def _pick_first_episode_row_for_new_sub(self, rows: list, info: dict):
         """新订阅首次抓种：在完整行列表中按集数升序挑选首集。
 
@@ -1934,10 +2107,13 @@ class BangumiService:
             ti = parse_torrent_title(title)
             parsed.append((row, title, ti))
 
-        def _apply_filter(items, fn, label=""):
+        def _apply_filter(items, fn, label="", strict=False):
             filtered = [x for x in items if fn(x)]
             if filtered:
                 return filtered
+            if strict:
+                logger.info(f"严格模式：'{label}' 无匹配，不回退")
+                return []
             if label:
                 logger.debug(f"过滤 '{label}' 无匹配，回退")
             return items
@@ -1945,8 +2121,13 @@ class BangumiService:
         # 1. 字幕组（多字幕组任意一个匹配即通过）
         if subs:
             parsed = _apply_filter(
-                parsed, lambda x: any(s in x[1].lower() for s in subs), f"字幕组={subs}"
+                parsed,
+                lambda x: any(s in x[1].lower() for s in subs),
+                f"字幕组={subs}",
+                strict=self.strict_subgroup,
             )
+            if not parsed:
+                return []
 
         # 2. 优先单集（排除全集包），但若全是全集包则不过滤
         parsed = _apply_filter(parsed, lambda x: not x[2].is_batch, "排除全集包")
@@ -2030,11 +2211,22 @@ class BangumiService:
                 return
 
             soup = BeautifulSoup(html, "html.parser")
-            table = soup.select_one("table.table")
-            if not table:
+            tables = soup.select("table.table")
+            if not tables:
                 return
 
-            rows_all = table.select("tbody tr")
+            # Mikan 页面可能同时包含多个字幕组的表格（回退页面尤其如此），
+            # 只取第一张表会拿到别的组，严格模式下一过滤就空。
+            rows_all = []
+            _seen_titles: set[str] = set()
+            for _t in tables:
+                for _tr in _t.select("tbody tr"):
+                    _title = self._row_title(_tr)
+                    if _title and _title in _seen_titles:
+                        continue
+                    if _title:
+                        _seen_titles.add(_title)
+                    rows_all.append(_tr)
             rows = self._filter_rows_by_sub(rows_all, info)
 
             # 新订阅（还未推送任何集数）时，优先选择“集数最小的一条”（优先单集），
@@ -2067,20 +2259,13 @@ class BangumiService:
                 if ep_total > 0 and target_ep > ep_total:
                     return
 
-                ep_rows: list[object] = []
-                for row in rows:
-                    title = self._row_title(row)
-                    if not title:
-                        continue
-                    try:
-                        ti = parse_torrent_title(title)
-                    except Exception:
-                        continue
-                    if episode_matches(ti, target_ep):
-                        ep_rows.append(row)
-
-                if ep_rows:
-                    rows = ep_rows
+                rows = self._pick_rows_for_episode(rows_all, info, target_ep)
+                if not rows:
+                    logger.info(
+                        f"第 {target_ep} 集无可用单集种子，跳过本轮 | bgm_id={bgm_id} "
+                        f"strict_subgroup={self.strict_subgroup}"
+                    )
+                    return
 
             for row in rows:
                 # 返回 True 表示遇到已处理过的 hash，停止遍历
@@ -2292,6 +2477,7 @@ class BangumiService:
         返回 (成功, 文件绝对路径, 文件名)
         """
         elapsed = 0
+        stalled = 0
         _DONE_STATES = {
             "uploading",
             "stalledUP",
@@ -2309,6 +2495,16 @@ class BangumiService:
                     f"等待下载 | hash={torrent_hash[:8]}… state={state} progress={progress:.1%} "
                     f"elapsed={elapsed}s"
                 )
+                # 死种早退：元数据都拿不到、进度为零的种子不必等满 2 小时
+                if progress <= 0 and state in {"metaDL", "stalledDL", "queuedDL"}:
+                    stalled += self.qbt_poll_interval
+                    if stalled >= 180:
+                        logger.warning(
+                            f"下载停滞超过 180s，判定为死种 | hash={torrent_hash[:8]}… state={state}"
+                        )
+                        return False, "", ""
+                else:
+                    stalled = 0
                 if state in _DONE_STATES or progress >= 1.0:
                     # 获取文件路径
                     save_path = info.get("save_path") or self.download_path
@@ -3082,6 +3278,93 @@ class BangumiService:
         if not name:
             name = fallback
         return name[:180]
+
+    def _extract_keepshare_link(self, row) -> str:
+        """取 Mikan 行里「在线观看」的 keepshare 链接。
+
+        这个链接是别人（Mikan 侧的发布者）已经在 PikPak 建好的分享，
+        服务器 302 到 mypikpak.com/s/<id>，转存即可，不需要磁力做种。
+        """
+        try:
+            for a in row.select("a[href]"):
+                href = a.get("href") or ""
+                if "keepshare" in href:
+                    return href
+        except Exception:
+            logger.debug("提取 keepshare 链接失败")
+        return ""
+
+    async def _fetch_via_pikpak(
+        self,
+        pikpak_service,
+        row,
+        magnet: str,
+        title: str,
+        keepshare: str = "",
+    ) -> tuple[str, str]:
+        """经 PikPak 取文件，返回本地路径与文件名。
+
+        顺序：先试 Mikan 行里的 keepshare 分享转存（服务端拷贝，秒级、
+        不吃离线配额），失败再退回磁力离线下载。
+        """
+        if pikpak_service is None:
+            return "", ""
+        if not pikpak_service.is_available:
+            if not await pikpak_service.login():
+                logger.warning("PikPak 登录失败")
+                return "", ""
+
+        # 1) keepshare 分享转存
+        if not keepshare and row is not None:
+            keepshare = self._extract_keepshare_link(row)
+        if keepshare:
+            share_link = await pikpak_service.resolve_share_link(keepshare)
+            if share_link:
+                folder_id = await pikpak_service.ensure_folder()
+                file_id, name = await pikpak_service.save_share_to_drive(
+                    share_link, folder_id
+                )
+                if file_id:
+                    url = await pikpak_service.get_download_url(file_id)
+                    if url:
+                        path = await self._download_url_to_file(
+                            url, name or title
+                        )
+                        if path and os.path.exists(path):
+                            logger.info(
+                                f"PikPak 分享转存取回成功 | name={name} path={path}"
+                            )
+                            try:
+                                await pikpak_service.delete_file(file_id)
+                            except Exception:
+                                logger.debug("清理云端转存文件失败")
+                            return path, os.path.basename(path)
+                    try:
+                        await pikpak_service.delete_file(file_id)
+                    except Exception:
+                        logger.debug("清理云端转存文件失败")
+
+        # 2) 磁力离线下载兜底
+        task_id, file_id = await pikpak_service.offline_download(magnet)
+        if not task_id and not file_id:
+            logger.warning("PikPak 离线下载提交失败")
+            return "", ""
+        ok, file_id = await pikpak_service.wait_for_completion(task_id, file_id)
+        if not ok or not file_id:
+            logger.warning(f"PikPak 离线下载未完成 | task_id={task_id}")
+            return "", ""
+        name = pikpak_service.last_name or title
+        url = await pikpak_service.get_download_url(file_id)
+        path = ""
+        if url:
+            path = await self._download_url_to_file(url, name)
+        try:
+            await pikpak_service.delete_file(file_id)
+        except Exception:
+            logger.debug("清理云端离线文件失败")
+        if path and os.path.exists(path):
+            return path, os.path.basename(path)
+        return "", ""
 
     async def _download_url_to_file(self, url: str, file_name: str) -> str:
         safe_name = self._sanitize_filename(file_name)

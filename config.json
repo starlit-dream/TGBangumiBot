@@ -16,5 +16,6 @@
     "tg_api_id": "",
     "tg_api_hash": "",
     "pikpak_username": "",
-    "pikpak_password": ""
+    "pikpak_password": "",
+    "strict_subgroup": false
 }

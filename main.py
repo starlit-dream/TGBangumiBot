@@ -62,6 +62,8 @@ QBT_POLL_TIMEOUT = int(config.get("qbt_poll_timeout_seconds", 7200))
 BOT_API_SERVER = (config.get("bot_api_server") or "").strip()
 PIKPAK_USERNAME = (config.get("pikpak_username") or "").strip()
 PIKPAK_PASSWORD = (config.get("pikpak_password") or "").strip()
+STRICT_SUBGROUP = bool(config.get("strict_subgroup", False))
+logger.info(f"字幕组过滤模式 | strict_subgroup={STRICT_SUBGROUP}")
 
 # ==================== 初始化服务 ====================
 bangumi_service = BangumiService(
@@ -71,6 +73,7 @@ bangumi_service = BangumiService(
     qbt_poll_interval=QBT_POLL_INTERVAL,
     qbt_poll_timeout=QBT_POLL_TIMEOUT,
     admin_id=ADMIN_ID,
+    strict_subgroup=STRICT_SUBGROUP,
 )
 
 qbittorrent_service = None

@@ -498,3 +498,24 @@ for _, path := range paths {
     f.Close()
 }
 ```
+
+## 版本控制（Jujutsu）
+
+本仓库用 jj（colocate 模式，`.git` 仍在，git 命令也能用），提交时不要再用 `git commit`。
+
+```bash
+jj st                 # 看工作区改动
+jj describe -m "..."  # 给当前提交写说明
+jj new                # 开下一个提交
+jj log -r '::@'       # 看历史
+jj git push           # 推送（bookmark: master）
+```
+
+注意 jj 是全量快照：`data/bangumis.json` 这种运行时状态会一直挂在当前提交里。
+提交前把它挪出该提交，只推代码：
+
+```bash
+jj squash --from @- data/bangumis.json   # 把 DB 改动移回工作区
+jj bookmark set master -r @-
+jj git push
+```

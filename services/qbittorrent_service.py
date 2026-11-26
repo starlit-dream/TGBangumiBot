@@ -25,13 +25,14 @@ class QBittorrentService:
                 headers={"Referer": self.host},
                 timeout=10,
             )
-            if response.status_code != 200:
+            if response.status_code not in (200, 204):
                 logger.error(
                     f"QBittorrent 登录请求失败 | url={url} "
                     f"status={response.status_code} body={response.text[:200]!r}"
                 )
                 raise Exception(f"QBittorrent 登录失败: HTTP {response.status_code}")
-            if response.text.strip() != "Ok.":
+            # qBittorrent 5.x 登录成功返回 204 无正文；4.x 返回 200 + "Ok."
+            if response.status_code == 200 and response.text.strip() != "Ok.":
                 logger.error(
                     f"QBittorrent 登录被拒绝（用户名/密码错误？）| url={url} "
                     f"response={response.text.strip()!r}"

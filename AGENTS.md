@@ -511,11 +511,7 @@ jj log -r '::@'       # 看历史
 jj git push           # 推送（bookmark: master）
 ```
 
-注意 jj 是全量快照：`data/bangumis.json` 这种运行时状态会一直挂在当前提交里。
-提交前把它挪出该提交，只推代码：
-
-```bash
-jj squash --from @- data/bangumis.json   # 把 DB 改动移回工作区
-jj bookmark set master -r @-
-jj git push
-```
+jj 是全量快照，没有暂存区，工作区改动会直接算进当前提交。所以运行时状态
+（`data/bangumis.json`、`data/pikpak_token.json`、`data/pikpak_folder.json`）
+已从跟踪里摘除并写进 `.gitignore`，jj 不会再自动收进提交。不要再把它们
+加回版本库；要备份就单独拷走。

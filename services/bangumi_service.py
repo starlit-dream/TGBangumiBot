@@ -13,6 +13,59 @@ from utils.torrent_parser import parse_torrent_title, episode_matches, TorrentIn
 _WEEKDAY_CN = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
 
+def _probe_video_meta(path: str) -> dict:
+    """用 ffprobe 读时长与分辨率。
+
+    本地 Bot API Server 不会自己解析视频元数据，客户端不传 duration/width/height
+    就会全部落成 0，频道里那条视频就不显示总时长。
+    """
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height:format=duration",
+                "-of",
+                "json",
+                path,
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            logger.warning(f"ffprobe 读取失败 | path={path} rc={proc.returncode}")
+            return {}
+        data = json.loads(proc.stdout.decode("utf-8", "ignore") or "{}")
+    except Exception:
+        logger.exception(f"ffprobe 异常 | path={path}")
+        return {}
+
+    meta: dict[str, int] = {}
+    try:
+        dur = float((data.get("format") or {}).get("duration") or 0)
+        if dur > 0:
+            meta["duration"] = int(round(dur))
+    except Exception:
+        pass
+    streams = data.get("streams") or []
+    if streams:
+        try:
+            w = int(streams[0].get("width") or 0)
+            h = int(streams[0].get("height") or 0)
+            if w and h:
+                meta["width"] = w
+                meta["height"] = h
+        except Exception:
+            pass
+    return meta
+
+
 def _extract_date_iso(value: Any) -> str:
     if value is None:
         return ""
@@ -2827,11 +2880,17 @@ class BangumiService:
         )
         try:
             video = FSInputFile(file_path, filename=filename)
+            meta = _probe_video_meta(file_path)
+            if meta:
+                logger.info(f"视频元数据 | file={filename} meta={meta}")
             msg = await bot.send_video(
                 file_channel,
                 video=video,
                 caption=caption,
                 supports_streaming=True,
+                duration=meta.get("duration"),
+                width=meta.get("width"),
+                height=meta.get("height"),
                 request_timeout=self.upload_timeout,
             )
             logger.info(

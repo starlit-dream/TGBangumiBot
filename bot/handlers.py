@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 from aiogram import types, F
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -31,7 +32,12 @@ def _format_summary(text: str) -> str:
     if not text:
         return text
     if _PANGU_AVAILABLE and _pangu_mod is not None:
-        text = _pangu_mod.spacing_text(text)
+        # pangu 5.x 叫 spacing_text，6.x 改成了 space_text，两个都认
+        _space = getattr(_pangu_mod, "spacing_text", None) or getattr(
+            _pangu_mod, "space_text", None
+        )
+        if _space is not None:
+            text = _space(text)
     lines = [line for line in text.splitlines() if line.strip()]
     return "\n".join(lines)
 
@@ -4271,51 +4277,75 @@ class Handlers:
         uid = cb.from_user.id if cb.from_user else "?"
         logger.info(f"只读搜索详情 | bgm_id={bgm_id_str} user={uid}")
         msg = _cb_message(cb)
-        if msg:
-            await msg.edit_text("正在获取番剧详情...")
-        await cb.answer()
+        try:
+            if msg:
+                await msg.edit_text("正在获取番剧详情...")
+            await cb.answer()
+            logger.info(f"[detail] 已回执 callback | bgm_id={bgm_id_str}")
+        except Exception:
+            logger.exception(f"[detail] 预处理失败 | bgm_id={bgm_id_str}")
         try:
             bgm_id = int(bgm_id_str)
         except Exception:
             if msg:
                 await msg.edit_text("无效的番剧 ID。")
             return
+        _t0 = time.monotonic()
+        logger.info(f"[detail] 拉取 Bangumi 信息 | bgm_id={bgm_id}")
         data = await self.bangumi_service.get_bangumi_info(bgm_id)
+        logger.info(
+            f"[detail] 信息返回 | bgm_id={bgm_id} elapsed={time.monotonic() - _t0:.2f}s ok={bool(data)}"
+        )
         if not data:
             if msg:
                 await msg.edit_text("获取番剧信息失败，请重试。")
             return
-        name = data.get("name_cn") or data.get("name") or f"番剧{bgm_id}"
-        name_jp = data.get("name") or ""
-        episodes = data.get("episodes") or 0
-        air_date = data.get("air_date") or "未知"
-        weekday = data.get("weekday_cn") or ""
-        summary = _format_summary(data.get("summary") or "")
-        rating_line = self.bangumi_service._calc_rating_line(data.get("rating"))
-        image_url = data.get("image_url") or ""
+        try:
+            name = data.get("name_cn") or data.get("name") or f"番剧{bgm_id}"
+            name_jp = data.get("name") or ""
+            episodes = data.get("episodes") or 0
+            air_date = data.get("air_date") or "未知"
+            weekday = data.get("weekday_cn") or ""
+            summary = _format_summary(data.get("summary") or "")
+            rating_line = self.bangumi_service._calc_rating_line(data.get("rating"))
+            image_url = data.get("image_url") or ""
 
-        text = (
-            f"<b>{name}</b>"
-            + (f"\n{name_jp}" if name_jp and name_jp != name else "")
-            + f"\n放送：{air_date}"
-            + (f"（{weekday}）" if weekday else "")
-            + f"\n集数：{episodes or '未知'}"
-            + (f"\n{rating_line}" if rating_line else "")
-            + (f"\n\n简介：{summary[:300]}" if summary else "")
-            + self._build_local_match_detail(bgm_id)
-            + f"\n\nBangumi：https://bgm.tv/subject/{bgm_id}"
-        )
+            text = (
+                f"<b>{name}</b>"
+                + (f"\n{name_jp}" if name_jp and name_jp != name else "")
+                + f"\n放送：{air_date}"
+                + (f"（{weekday}）" if weekday else "")
+                + f"\n集数：{episodes or '未知'}"
+                + (f"\n{rating_line}" if rating_line else "")
+                + (f"\n\n简介：{summary[:300]}" if summary else "")
+                + self._build_local_match_detail(bgm_id)
+                + f"\n\nBangumi：https://bgm.tv/subject/{bgm_id}"
+            )
+        except Exception:
+            logger.exception(f"[detail] 构建详情文本失败 | bgm_id={bgm_id}")
+            if msg:
+                await msg.edit_text("获取番剧详情失败，请重试。", reply_markup=None)
+            return
+
         builder = InlineKeyboardBuilder()
         builder.button(text="◀ 返回结果", callback_data=f"bsearch_back:0:{bgm_id}")
         builder.button(text="关闭", callback_data="bsearch_cancel")
         builder.adjust(2)
         try:
             if image_url and msg:
-                await msg.answer_photo(
-                    photo=image_url,
-                    caption=text,
-                    parse_mode="HTML",
-                    reply_markup=builder.as_markup(),
+                _t1 = time.monotonic()
+                logger.info(f"[detail] 发送封面图 | bgm_id={bgm_id} url={image_url}")
+                await asyncio.wait_for(
+                    msg.answer_photo(
+                        photo=image_url,
+                        caption=text,
+                        parse_mode="HTML",
+                        reply_markup=builder.as_markup(),
+                    ),
+                    timeout=45,
+                )
+                logger.info(
+                    f"[detail] 封面图已发 | bgm_id={bgm_id} elapsed={time.monotonic() - _t1:.2f}s"
                 )
                 await msg.delete()
             elif msg:

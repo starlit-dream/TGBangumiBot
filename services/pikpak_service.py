@@ -24,6 +24,7 @@ qBittorrent 会一直停在 metaDL，而 PikPak 云端往往有缓存副本，�
 import asyncio
 import json
 import os
+import re
 from typing import Any, Optional
 
 from loguru import logger
@@ -89,27 +90,37 @@ class PikPakService:
         os.makedirs("data", exist_ok=True)
         try:
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-                json.dump({"encoded_token": client.encode_token()}, f)
+                json.dump(
+                    {
+                        "encoded_token": client.encode_token(),
+                        "device_id": getattr(client, "device_id", "") or "",
+                    },
+                    f,
+                )
             os.chmod(TOKEN_FILE, 0o600)
         except Exception:
             logger.exception("保存 PikPak token 失败")
 
-    def _load_token(self) -> Optional[str]:
+    def _load_token(self) -> tuple[Optional[str], str]:
+        """返回 (encoded_token, device_id)。device_id 必须和签发 token 的那台设备一致，
+        否则 PikPak 会回 captcha_invalid（换设备要做人机验证）。"""
         try:
             if os.path.exists(TOKEN_FILE):
                 with open(TOKEN_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f).get("encoded_token")
+                    data = json.load(f)
+                return data.get("encoded_token"), (data.get("device_id") or "")
         except Exception:
             logger.warning("读取 PikPak token 失败，将重新登录")
-        return None
+        return None, ""
 
     async def login(self) -> bool:
         """登录 PikPak，优先缓存 token，失效再用账密。"""
-        encoded_token = self._load_token()
+        encoded_token, device_id = self._load_token()
         if encoded_token:
             try:
                 self._client = PikPakApi(  # type: ignore[misc]
                     encoded_token=encoded_token,
+                    device_id=device_id or None,
                     token_refresh_callback=self._token_refresh_callback,
                 )
                 self._client.decode_token()
@@ -140,7 +151,8 @@ class PikPakService:
             return False
 
     @staticmethod
-    def normalize_token_input(raw: str) -> str:
+    def normalize_token_input(raw: str) -> tuple[str, str]:
+        """返回 (encoded_token, device_id)。device_id 没有就返回空串。"""
         """把用户粘贴的各种形态统一成 pikpakapi 要的 base64(JSON)。
 
         浏览器里能直接拿到的是 Cookie / localStorage 的 `credentials`，
@@ -151,8 +163,13 @@ class PikPakService:
         import urllib.parse
 
         raw = (raw or "").strip().strip('"')
+        # 从整段 Cookie 里捞 deviceid，PikPak 校验换设备时会用到
+        device_id = ""
+        m = re.search(r"(?i)deviceid=([^;\s]+)", raw)
+        if m:
+            device_id = urllib.parse.unquote(m.group(1)).strip().strip('"')
         if not raw:
-            return ""
+            return "", device_id
 
         def _pick(obj: Any) -> str:
             if isinstance(obj, dict) and obj.get("access_token") and obj.get("refresh_token"):
@@ -182,27 +199,28 @@ class PikPakService:
             try:
                 picked = _pick(json.loads(cand))
                 if picked:
-                    return picked
+                    return picked, device_id
             except Exception:
                 pass
             try:
                 pad = cand + "=" * (-len(cand) % 4)
                 picked = _pick(json.loads(base64.b64decode(pad).decode("utf-8")))
                 if picked:
-                    return picked
+                    return picked, device_id
             except Exception:
                 pass
-        return raw
+        return raw, device_id
 
     async def set_encoded_token(self, encoded_token: str) -> bool:
         """用浏览器导出的 token 登录并持久化，避免在配置里存明文密码。"""
-        encoded_token = self.normalize_token_input(encoded_token)
+        encoded_token, device_id = self.normalize_token_input(encoded_token)
         if not encoded_token:
             logger.warning("set_encoded_token: 空 token")
             return False
         try:
             self._client = PikPakApi(  # type: ignore[misc]
                 encoded_token=encoded_token,
+                device_id=device_id or None,
                 token_refresh_callback=self._token_refresh_callback,
             )
             self._client.decode_token()

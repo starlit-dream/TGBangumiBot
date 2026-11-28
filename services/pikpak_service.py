@@ -89,10 +89,15 @@ class PikPakService:
     def _save_token(self, client: Any):
         os.makedirs("data", exist_ok=True)
         try:
+            client.encode_token()  # 这个方法只负责写 self.encoded_token，不返回值
+            token = getattr(client, "encoded_token", "") or ""
+            if not token:
+                logger.warning("PikPak token 为空，跳过保存")
+                return
             with open(TOKEN_FILE, "w", encoding="utf-8") as f:
                 json.dump(
                     {
-                        "encoded_token": client.encode_token(),
+                        "encoded_token": token,
                         "device_id": getattr(client, "device_id", "") or "",
                     },
                     f,
@@ -276,7 +281,11 @@ class PikPakService:
         except Exception:
             return ""
         quota = (info or {}).get("quota") or {}
-        used, total = quota.get("usage"), quota.get("limit")
+        try:
+            used = int(quota.get("usage") or 0)
+            total = int(quota.get("limit") or 0)
+        except (TypeError, ValueError):
+            return ""
         if not total:
             return ""
         return f"已用 {used / 2**30:.2f} GiB / 共 {total / 2**30:.2f} GiB"

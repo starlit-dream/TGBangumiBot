@@ -240,6 +240,47 @@ class PikPakService:
             self._client = None
             return False
 
+    async def login_with_password(self, username: str, password: str) -> bool:
+        """用账号密码登录并落盘 token。
+
+        浏览器导出的 token 属于网页客户端（client_id 不同、签名算法也不同），
+        pikpakapi 拿它调 drive 接口会被判 captcha_invalid；账密登录走的是
+        pikpakapi 自己的客户端身份，签名能对上。
+        """
+        if not (username and password):
+            return False
+        try:
+            self.username, self.password = username.strip(), password
+            client = PikPakApi(  # type: ignore[misc]
+                username=self.username,
+                password=self.password,
+                token_refresh_callback=self._token_refresh_callback,
+            )
+            await client.login()
+            await client.get_quota_info()
+            self._client = client
+            self._save_token(client)
+            logger.info(f"PikPak 账密登录成功 | user={self.username}")
+            return True
+        except Exception as exc:
+            logger.exception(f"PikPak 账密登录失败: {type(exc).__name__}: {exc}")
+            self._client = None
+            return False
+
+    async def quota_text(self) -> str:
+        """返回一句人类可读的配额描述，失败返回空串。"""
+        if not self._client:
+            return ""
+        try:
+            info = await self._client.get_quota_info()
+        except Exception:
+            return ""
+        quota = (info or {}).get("quota") or {}
+        used, total = quota.get("usage"), quota.get("limit")
+        if not total:
+            return ""
+        return f"已用 {used / 2**30:.2f} GiB / 共 {total / 2**30:.2f} GiB"
+
     # ── 文件夹 ────────────────────────────────────────────────────
     def _folder_cache_path(self) -> str:
         return FOLDER_FILE

@@ -3623,6 +3623,41 @@ class Handlers:
                 "PikPak 重新登录失败，请检查账号密码或 encoded_token。"
             )
 
+    async def cmd_pikpak_login(self, message: types.Message):
+        """用账号密码登录 PikPak（仅管理员）。密码只在这条消息里，用完即删。"""
+        uid = message.from_user.id if message.from_user else "?"
+        logger.info(f"/pikpak_login | user={uid}")
+        if not self._is_admin(message):
+            await message.answer("权限不足。")
+            return
+        svc = self.pikpak_service
+        if not svc:
+            await message.answer("PikPak：服务未初始化。")
+            return
+        parts = (message.text or "").split(maxsplit=2)
+        if len(parts) < 3:
+            await message.answer(
+                "用法：/pikpak_login 账号 密码\n"
+                "账号可以是邮箱或手机号；这条消息会被立刻删除。"
+            )
+            return
+        username, password = parts[1], parts[2]
+        try:
+            await message.delete()
+        except Exception:
+            logger.debug("删除 /pikpak_login 消息失败（可能没有删除权限）")
+        notice = await message.answer("正在登录 PikPak...")
+        ok = await svc.login_with_password(username, password)
+        if not ok:
+            await notice.edit_text(
+                "PikPak 登录失败。常见原因：账号密码错、账号被要求人机验证、或 IP 被风控。"
+            )
+            return
+        quota = await svc.quota_text()
+        await notice.edit_text(
+            "PikPak 登录成功，token 已保存。" + (f"\n配额：{quota}" if quota else "")
+        )
+
     async def cmd_pikpak_set_token(self, message: types.Message, state: FSMContext):
         """手动粘贴 PikPak encoded_token 或浏览器 Cookie（仅管理员）。"""
         uid = message.from_user.id if message.from_user else "?"
@@ -3632,7 +3667,7 @@ class Handlers:
             return
         if not self.pikpak_service:
             await message.answer(
-                "PikPak：未配置 pikpak_username / pikpak_password，无法设置 token。"
+                "PikPak：服务未初始化，无法设置 token。"
             )
             return
         await message.answer(

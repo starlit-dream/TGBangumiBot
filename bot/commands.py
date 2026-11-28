@@ -35,6 +35,7 @@ ADMIN_COMMAND_SPECS: list[tuple[str, str]] = [
     ("edit_title", "手动修改频道标题"),
     ("pikpak_status", "查看 PikPak 状态"),
     ("pikpak_relogin", "重新登录 PikPak"),
+    ("pikpak_login", "PikPak 账密登录"),
     ("pikpak_set_token", "设置 PikPak Token"),
     ("pikpak_help", "查看 PikPak 帮助"),
     ("upload_ep", "手动上传单集"),
@@ -112,6 +113,7 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_edit_title, Command("edit_title"))
     dp.message.register(handlers.cmd_pikpak_status, Command("pikpak_status"))
     dp.message.register(handlers.cmd_pikpak_relogin, Command("pikpak_relogin"))
+    dp.message.register(handlers.cmd_pikpak_login, Command("pikpak_login"))
     dp.message.register(handlers.cmd_pikpak_set_token, Command("pikpak_set_token"))
     dp.message.register(handlers.cmd_pikpak_help, Command("pikpak_help"))
     dp.message.register(handlers.cmd_upload_ep, Command("upload_ep"))

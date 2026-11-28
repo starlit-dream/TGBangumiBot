@@ -3721,7 +3721,7 @@ class Handlers:
             "PikPak 使用说明：",
             "1. 在 config.local.json 中配置 pikpak_username / pikpak_password（可选）。",
             "2. 启动 Bot 后，会优先尝试用上次保存的 encoded_token 登录；失败时再用账密登录。",
-            "3. 在番剧条目里将 pikpak_enabled 设为 true 后，将优先使用 PikPak 离线下载。",
+            "3. 在 config.local.json 里把 pikpak_enabled 设为 true 后，qBT 拿不到文件时会自动用 PikPak 兜底。",
             "4. 下载完成后，Bot 会通过 PikPak 直链拉文件到本地再上传到 Telegram。",
             "5. /pikpak_status 查看当前 PikPak 状态。",
             "6. /pikpak_relogin 强制重新登录（重试 token/账密）。",
@@ -4141,7 +4141,7 @@ class Handlers:
         sublang = ", ".join(info.get("sublang") or []) or "未设置"
         fmt = ", ".join(info.get("format") or []) or "未设置"
         prefer_res = info.get("prefer_res") or "未设置"
-        pikpak = "启用" if info.get("pikpak_enabled") else "禁用"
+        pikpak = "启用" if self.bangumi_service.pikpak_enabled else "禁用"
         mikan_id = info.get("mikanid") or "未设置"
         text = (
             f"📺 {name}\n"

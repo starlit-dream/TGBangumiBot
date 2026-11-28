@@ -223,6 +223,7 @@ class BangumiService:
         qbt_poll_timeout: int = 7200,
         admin_id: int = 0,
         strict_subgroup: bool = False,
+        pikpak_enabled: bool = True,
     ):
         self.data_dir = data_dir
         self.bangumis_file = os.path.join(data_dir, bangumis_file)
@@ -239,6 +240,8 @@ class BangumiService:
         self._admin_id = admin_id
         # 严格字幕组模式：只接受订阅里列出的字幕组，不做跨组兜底
         self.strict_subgroup = bool(strict_subgroup)
+        # PikPak 兜底是全局开关：qBT 拿不到文件时才动用，不在单部番剧上控制
+        self.pikpak_enabled = bool(pikpak_enabled)
 
         self.bangumis = self._load_bangumis()
 
@@ -1133,9 +1136,7 @@ class BangumiService:
             file_msg_id = 0
             got_path = ""
             got_name = ""
-            pikpak_enabled = (
-                bool(entry.get("pikpak_enabled")) and pikpak_service is not None
-            )
+            pikpak_enabled = self.pikpak_enabled and pikpak_service is not None
 
             if qbittorrent_service:
                 qbittorrent_service.add_torrent(magnet)
@@ -1443,9 +1444,7 @@ class BangumiService:
             file_msg_id = 0
             got_path = ""
             got_name = ""
-            pikpak_enabled = (
-                bool(info.get("pikpak_enabled")) and pikpak_service is not None
-            )
+            pikpak_enabled = self.pikpak_enabled and pikpak_service is not None
 
             if qbittorrent_service:
                 qbittorrent_service.add_torrent(magnet)
@@ -1878,10 +1877,7 @@ class BangumiService:
                         except Exception:
                             logger.exception("重试清理失败种子异常")
                 if not ok:
-                    use_pikpak = (
-                        bool(entry.get("pikpak_enabled"))
-                        and pikpak_service is not None
-                    )
+                    use_pikpak = self.pikpak_enabled and pikpak_service is not None
                     if use_pikpak:
                         file_path, filename = await self._fetch_via_pikpak(
                             pikpak_service,

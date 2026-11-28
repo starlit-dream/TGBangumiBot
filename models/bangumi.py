@@ -52,7 +52,6 @@ default_bangumi_data = {
     "active": True,
     "prefer_res": "",  # 偏好分辨率，如 1080P/720P
     "prefer_batch": False,  # 是否优先全集包
-    "pikpak_enabled": False,  # 是否启用 PikPak 下载
     # 频道消息记录
     "radio_msg1_id": 0,  # 合集频道第一条消息 ID（封面+信息）
     "radio_msg2_id": 0,  # 合集频道第二条消息 ID（集数列表）
@@ -78,7 +77,6 @@ EDITABLE_FIELDS: dict[str, tuple[str, str, str]] = {
     "active": ("是否启用", "bool", "true 或 false"),
     "prefer_res": ("偏好分辨率", "str", "1080P"),
     "prefer_batch": ("优先全集包", "bool", "false"),
-    "pikpak_enabled": ("启用 PikPak 下载", "bool", "false"),
     "last_sent_hash": ("最近推送 hash（重置进度用）", "str", ""),
     "sent_hashes": ("已推送 hash 列表（清空去重）", "list", ""),
 }

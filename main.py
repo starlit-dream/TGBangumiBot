@@ -60,6 +60,7 @@ UPLOAD_TIMEOUT = int(config.get("upload_timeout_seconds", 300))
 QBT_POLL_INTERVAL = int(config.get("qbt_poll_interval_seconds", 30))
 QBT_POLL_TIMEOUT = int(config.get("qbt_poll_timeout_seconds", 7200))
 BOT_API_SERVER = (config.get("bot_api_server") or "").strip()
+PIKPAK_ENABLED = bool(config.get("pikpak_enabled", True))
 PIKPAK_USERNAME = (config.get("pikpak_username") or "").strip()
 PIKPAK_PASSWORD = (config.get("pikpak_password") or "").strip()
 STRICT_SUBGROUP = bool(config.get("strict_subgroup", False))
@@ -74,6 +75,7 @@ bangumi_service = BangumiService(
     qbt_poll_timeout=QBT_POLL_TIMEOUT,
     admin_id=ADMIN_ID,
     strict_subgroup=STRICT_SUBGROUP,
+    pikpak_enabled=PIKPAK_ENABLED,
 )
 
 qbittorrent_service = None

@@ -224,7 +224,14 @@ class PikPakService:
                 token_refresh_callback=self._token_refresh_callback,
             )
             self._client.decode_token()
-            await self._client.get_quota_info()
+            try:
+                await self._client.get_quota_info()
+            except Exception as first_err:
+                # 浏览器里拿到的 access_token 可能已经接近过期，或者和当前设备
+                # 没绑定。先强制刷新一次再验，刷新的结果会连带换掉 refresh_token。
+                logger.warning(f"首轮校验失败（{type(first_err).__name__}: {first_err}），尝试刷新 token")
+                await self._client.refresh_access_token()
+                await self._client.get_quota_info()
             self._save_token(self._client)
             logger.info("PikPak encoded_token 设置成功并通过验证")
             return True

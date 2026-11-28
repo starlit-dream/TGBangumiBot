@@ -139,9 +139,64 @@ class PikPakService:
             self._client = None
             return False
 
+    @staticmethod
+    def normalize_token_input(raw: str) -> str:
+        """把用户粘贴的各种形态统一成 pikpakapi 要的 base64(JSON)。
+
+        浏览器里能直接拿到的是 Cookie / localStorage 的 `credentials`，
+        里面是 {"access_token", "refresh_token", ...}（可能 URL 编码过）；
+        也可能是已经 base64 过的那串。两种都接受。
+        """
+        import base64
+        import urllib.parse
+
+        raw = (raw or "").strip().strip('"')
+        if not raw:
+            return ""
+
+        def _pick(obj: Any) -> str:
+            if isinstance(obj, dict) and obj.get("access_token") and obj.get("refresh_token"):
+                payload = {
+                    "access_token": obj["access_token"],
+                    "refresh_token": obj["refresh_token"],
+                }
+                return base64.b64encode(
+                    json.dumps(payload).encode("utf-8")
+                ).decode("ascii")
+            return ""
+
+        candidates: list[str] = [raw]
+        # 整段 Cookie 里挑 credentials= 那一段
+        for part in raw.split(";"):
+            kv = part.strip()
+            if kv.lower().startswith("credentials="):
+                candidates.insert(0, urllib.parse.unquote(kv.split("=", 1)[1]))
+        # 纯 JSON 或 URL 编码过的 JSON
+        for c in list(candidates):
+            candidates.append(urllib.parse.unquote(c))
+
+        for cand in candidates:
+            cand = cand.strip().strip('"')
+            if not cand:
+                continue
+            try:
+                picked = _pick(json.loads(cand))
+                if picked:
+                    return picked
+            except Exception:
+                pass
+            try:
+                pad = cand + "=" * (-len(cand) % 4)
+                picked = _pick(json.loads(base64.b64decode(pad).decode("utf-8")))
+                if picked:
+                    return picked
+            except Exception:
+                pass
+        return raw
+
     async def set_encoded_token(self, encoded_token: str) -> bool:
-        """用浏览器导出的 encoded_token 登录并持久化，避免在配置里存明文密码。"""
-        encoded_token = (encoded_token or "").strip()
+        """用浏览器导出的 token 登录并持久化，避免在配置里存明文密码。"""
+        encoded_token = self.normalize_token_input(encoded_token)
         if not encoded_token:
             logger.warning("set_encoded_token: 空 token")
             return False

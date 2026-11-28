@@ -1777,6 +1777,9 @@ class BangumiService:
             {
                 "magnet": magnet,
                 "title": title,
+                # keepshare 链接必须跟着入队：重试时 PikPak 走分享转存是秒级，
+                # 走磁力离线下载跟第一次一样会卡死种。
+                "keepshare": keepshare or "",
                 "retries": 0,
                 "next_retry_at": _dt.now().isoformat(),
             }

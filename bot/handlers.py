@@ -301,6 +301,19 @@ async def _build_bgm_picker(
     return builder
 
 
+# 这些字段改动后需要重绘频道里已有的文字
+_CHANNEL_SYNC_FIELDS = {
+    "mainname",
+    "nametag",
+    "sub",
+    "subs",
+    "sublang",
+    "format",
+    "ep",
+    "nowep",
+}
+
+
 class Handlers:
     def __init__(
         self,
@@ -444,7 +457,9 @@ class Handlers:
             self.cb_bsearch_page, F.data.startswith("bsearch_page:")
         )
         dp.callback_query.register(self.cb_bsearch_cancel, F.data == "bsearch_cancel")
-        dp.callback_query.register(self.cb_bsearch_back, F.data == "bsearch_back")
+        dp.callback_query.register(
+            self.cb_bsearch_back, F.data.startswith("bsearch_back:")
+        )
         # 字幕组多选界面
         dp.callback_query.register(
             self.cb_subpick_toggle, F.data.startswith("subpick:")
@@ -914,19 +929,33 @@ class Handlers:
             await self._do_subscribe(
                 msg, state, bgm_id, mikan_id, data, bot=cb.bot, subs=selected
             )
-        elif mode == "setsub":
-            # /set_sub 流程：更新 subs 字段
+        elif mode in ("setsub", "edit"):
+            # /set_sub 与 /edit 字幕组：subs / sub / subgroup_id 一起改，
+            # 只改 sub 时 RSS 与过滤逻辑还在按旧 subgroup_id 拉取。
+            subgroups = data.get("subgroups") or []
+            subgroup_id = ""
+            for sg in subgroups:
+                if not isinstance(sg, dict):
+                    continue
+                if str(sg.get("name") or "") in selected:
+                    subgroup_id = str(sg.get("subgroup_id") or "").strip()
+                    if subgroup_id:
+                        break
             ok1 = self.bangumi_service.update_bangumi(bgm_id_str, "subs", selected)
             ok2 = self.bangumi_service.update_bangumi(bgm_id_str, "sub", selected[0])
+            self.bangumi_service.update_bangumi(bgm_id_str, "subgroup_id", subgroup_id)
             name = (
                 self.bangumi_service.get_all_bangumis()
                 .get(bgm_id_str, {})
                 .get("mainname", bgm_id_str)
             )
+            if ok1 and ok2:
+                await self._resync_entry_channels(cb.bot, bgm_id_str, {"sub", "subs"})
             if msg:
                 if ok1 and ok2:
                     await msg.edit_text(
-                        f"已将《{name}》的字幕组设为：{'、'.join(selected)}",
+                        f"已将《{name}》的字幕组设为：{'、'.join(selected)}"
+                        "（频道信息已同步）",
                         reply_markup=None,
                     )
                 else:
@@ -1270,6 +1299,40 @@ class Handlers:
         }.get(ftype, ftype)
         msg = _cb_message(cb)
 
+        if field == "sub":
+            info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+            mikan_id = info.get("mikanid") or info.get("mikan_id")
+            subgroups: list = []
+            if mikan_id:
+                if msg:
+                    await msg.edit_text(
+                        f"《{info.get('mainname', bgm_id)}》\n"
+                        "正在获取 Mikan 字幕组列表…",
+                        reply_markup=None,
+                    )
+                try:
+                    subgroups = await self.bangumi_service.fetch_mikan_subgroups(
+                        mikan_id
+                    )
+                except Exception:
+                    logger.exception(f"获取 Mikan 字幕组失败 | bgm_id={bgm_id}")
+                    subgroups = []
+            if subgroups:
+                current = [
+                    x
+                    for x in (
+                        info.get("subs") or ([info["sub"]] if info.get("sub") else [])
+                    )
+                    if x
+                ]
+                await state.update_data(selected_subs=current, subgroups=subgroups)
+                if msg:
+                    await self._show_sub_picker(
+                        msg, subgroups, selected=current, mode="edit", bgm_id=bgm_id
+                    )
+                await cb.answer()
+                return
+
         if ftype == "bool":
             builder = InlineKeyboardBuilder()
             builder.button(
@@ -1423,6 +1486,14 @@ class Handlers:
             f"更新番剧字段 | bgm_id={bgm_id} field={field} value={value!r} user={uid}"
         )
         ok = self.bangumi_service.update_bangumi(bgm_id, field, value)
+        if ok and field == "sub":
+            # 手打的组名对应不到具体 subgroup_id，清空让 RSS 退化成整页抓取
+            self.bangumi_service.update_bangumi(
+                bgm_id, "subs", [value] if value else []
+            )
+            self.bangumi_service.update_bangumi(bgm_id, "subgroup_id", "")
+        if ok and field in _CHANNEL_SYNC_FIELDS:
+            await self._resync_entry_channels(message.bot, bgm_id, {field})
         if ok:
             bangumis = self.bangumi_service.get_all_bangumis()
             name = bangumis.get(bgm_id, {}).get("mainname", bgm_id)
@@ -1442,6 +1513,42 @@ class Handlers:
                 f"字段更新失败 | bgm_id={bgm_id} field={field} value={value!r}"
             )
         await state.clear()
+
+    async def _resync_entry_channels(
+        self, bot, bgm_id: str, updated_fields: set[str]
+    ) -> None:
+        """编辑落库后重绘合集与文件频道里受影响的文字，历史消息原地编辑。"""
+        bgm_id = str(bgm_id)
+        info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+        if not info:
+            return
+        try:
+            bgm_data = await self.bangumi_service.get_bangumi_info(bgm_id) or {}
+        except Exception:
+            logger.exception(f"重绘频道：获取番剧信息失败 | bgm_id={bgm_id}")
+            bgm_data = {}
+        try:
+            await self.bangumi_service.refresh_radio_titles(
+                bot,
+                self.radio_channel,
+                self.file_channel,
+                bgm_id,
+                bgm_data,
+                info,
+            )
+        except Exception:
+            logger.exception(f"重绘合集频道失败 | bgm_id={bgm_id}")
+        try:
+            await self.bangumi_service.refresh_file_channel_titles(
+                bot,
+                self.file_channel,
+                bgm_id,
+                bgm_data,
+                info,
+                updated_fields=updated_fields,
+            )
+        except Exception:
+            logger.exception(f"重绘文件频道标题失败 | bgm_id={bgm_id}")
 
     async def _delete_bangumi_channel_messages(
         self, bot, bgm_id: str, entry: dict

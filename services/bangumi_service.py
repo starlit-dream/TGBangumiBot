@@ -879,9 +879,19 @@ class BangumiService:
         return self.bangumis
 
     async def refresh_file_channel_titles(
-        self, bot, file_channel, bgm_id: str, bgm_data: dict, entry: dict
+        self,
+        bot,
+        file_channel,
+        bgm_id: str,
+        bgm_data: dict,
+        entry: dict,
+        updated_fields: set[str] | None = None,
     ) -> None:
-        """当番名/别名更新后，基于本地元数据回刷文件频道标题。"""
+        """回刷文件频道标题。
+
+        updated_fields 非空时，只用条目当前值重算这些字段对应的标签；
+        为空时沿用消息里记录的历史快照（改名/别名场景不碰字幕组和格式）。
+        """
         if not file_channel:
             return
         ep_meta = entry.get("ep_message_meta") or {}
@@ -889,7 +899,25 @@ class BangumiService:
         if not isinstance(ep_meta, dict) or not ep_meta:
             return
 
+        fields = set(updated_fields or ())
         name_tags = self._build_name_tags(bgm_data, entry)
+        ep_count = int(entry.get("ep") or bgm_data.get("episodes") or 0)
+        subs_list = entry.get("subs") or ([entry["sub"]] if entry.get("sub") else [])
+        cur_sub_tag = ""
+        if subs_list:
+            tok = _make_hashtag_token(subs_list[0])
+            cur_sub_tag = f"#{tok}" if tok else ""
+        cur_lang_tags = " ".join(
+            f"#{tok}"
+            for tok in (_make_hashtag_token(x) for x in (entry.get("sublang") or []))
+            if tok
+        )
+        cur_fmt_tags = " ".join(
+            f"#{tok}"
+            for tok in (_make_hashtag_token(x) for x in (entry.get("format") or []))
+            if tok
+        )
+        meta_dirty = False
         for ep_str, meta in ep_meta.items():
             if not isinstance(meta, dict):
                 continue
@@ -903,15 +931,38 @@ class BangumiService:
             except Exception:
                 continue
 
+            fin_tag = str(meta.get("fin_tag") or "")
+            sub_tag = str(meta.get("sub_tag") or "")
+            lang_tags = str(meta.get("lang_tags") or "")
+            fmt_tags = str(meta.get("fmt_tags") or "")
+            if "ep" in fields or "nowep" in fields:
+                fin_tag = " #fin" if ep_count and ep_num >= ep_count else ""
+            if fields & {"sub", "subs"}:
+                sub_tag = cur_sub_tag
+            if "sublang" in fields:
+                lang_tags = cur_lang_tags
+            if "format" in fields:
+                fmt_tags = cur_fmt_tags
+            if fields:
+                # 把重算结果写回快照，避免下一次回刷又退回旧值
+                for key, val in (
+                    ("fin_tag", fin_tag),
+                    ("sub_tag", sub_tag),
+                    ("lang_tags", lang_tags),
+                    ("fmt_tags", fmt_tags),
+                ):
+                    if meta.get(key) != val:
+                        meta[key] = val
+                        meta_dirty = True
             body = self._build_file_channel_body(
                 bgm_id=str(bgm_id),
                 name_tags=name_tags,
                 ep=ep_num,
-                fin_tag=str(meta.get("fin_tag") or ""),
-                sub_tag=str(meta.get("sub_tag") or ""),
-                lang_tags=str(meta.get("lang_tags") or ""),
+                fin_tag=fin_tag,
+                sub_tag=sub_tag,
+                lang_tags=lang_tags,
                 season_text=str(meta.get("season_text") or ""),
-                fmt_tags=str(meta.get("fmt_tags") or ""),
+                fmt_tags=fmt_tags,
                 tag_line=str(meta.get("tag_line") or ""),
                 original_name=str(meta.get("original_name") or ""),
             )
@@ -924,6 +975,8 @@ class BangumiService:
                 bgm_id=str(bgm_id),
                 ep=str(ep_str),
             )
+        if meta_dirty:
+            self._save_bangumis()
 
     async def edit_file_channel_title(
         self,
@@ -950,7 +1003,10 @@ class BangumiService:
                     message_id=message_id,
                     caption=body,
                 )
-        except Exception:
+        except Exception as exc:
+            if "message is not modified" in str(exc):
+                logger.debug(f"文件频道标题未变化，跳过 | msg_id={message_id}")
+                return
             logger.exception(
                 f"编辑文件频道标题失败 | bgm_id={bgm_id} ep={ep} msg_id={message_id}"
             )
@@ -2614,9 +2670,8 @@ class BangumiService:
         try:
             from datetime import datetime as _dt
 
-            air_date_fmt = _dt.strptime(air_date_raw, "%Y-%m-%d").strftime(
-                "%Y年%-m月%-d日"
-            )
+            _d = _dt.strptime(air_date_raw, "%Y-%m-%d")
+            air_date_fmt = f"{_d.year}年{_d.month}月{_d.day}日"
         except Exception:
             air_date_fmt = air_date_raw
 

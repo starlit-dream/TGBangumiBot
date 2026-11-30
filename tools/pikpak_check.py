@@ -28,7 +28,8 @@ def _load_config() -> dict:
     for name in ("config.local.json", "config.json"):
         if os.path.exists(name):
             try:
-                return json.load(open(name, "r", encoding="utf-8-sig"))
+                with open(name, "r", encoding="utf-8-sig") as f:
+                    return json.load(f)
             except Exception:
                 logger.warning(f"配置文件解析失败 | path={name}")
     return {}
@@ -64,7 +65,7 @@ async def main() -> int:
 
     quota = await svc.quota()
     if quota:
-        used = quota.get("quota", {}).get("used", "?")
+        used = quota.get("quota", {}).get("usage", "?")
         total = quota.get("quota", {}).get("limit", "?")
         print(f"[2] 空间：已用 {used} / 总 {total}")
     else:

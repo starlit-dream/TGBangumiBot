@@ -1,4 +1,7 @@
 import os
+import re
+import shutil
+from urllib.parse import urlparse
 
 import requests
 from loguru import logger
@@ -17,13 +20,18 @@ class ImageDownloader:
         if not image_url:
             return ""
         try:
-            response = requests.get(image_url, timeout=10)
-            response.raise_for_status()
-            file_name = os.path.basename(image_url)
-            file_path = os.path.join(temp_dir, file_name)
-            with open(file_path, "wb") as f:
-                f.write(response.content)
-            return file_path
+            with requests.get(image_url, timeout=10) as response:
+                response.raise_for_status()
+                path_part = urlparse(image_url).path
+                file_name = os.path.basename(path_part)
+                file_name = re.sub(r'[<>:"/\\|?*]+', "_", file_name).strip(" .")
+                if not file_name:
+                    file_name = "cover.jpg"
+                os.makedirs(temp_dir, exist_ok=True)
+                file_path = os.path.join(temp_dir, file_name)
+                with open(file_path, "wb") as f:
+                    f.write(response.content)
+                return file_path
         except Exception as e:
             logger.error(f"下载图片失败: {e}")
             return ""
@@ -37,9 +45,6 @@ class ImageDownloader:
         """
         try:
             if os.path.exists(temp_dir):
-                for file_name in os.listdir(temp_dir):
-                    file_path = os.path.join(temp_dir, file_name)
-                    os.remove(file_path)
-                os.rmdir(temp_dir)
+                shutil.rmtree(temp_dir, ignore_errors=True)
         except Exception as e:
             logger.error(f"清理临时文件失败: {e}")

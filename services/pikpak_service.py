@@ -80,6 +80,11 @@ class PikPakService:
         self._client: Any = None
         self._folder_id: str = ""
         self._last_name: str = ""
+        self._last_root_id: str = ""
+
+    @property
+    def last_root_id(self) -> str:
+        return self._last_root_id
 
     # ── token 持久化 ────────────────────────────────────────────────
     def _token_refresh_callback(self, client: Any):
@@ -123,18 +128,24 @@ class PikPakService:
         encoded_token, device_id = self._load_token()
         if encoded_token:
             try:
-                self._client = PikPakApi(  # type: ignore[misc]
+                client = PikPakApi(  # type: ignore[misc]
                     encoded_token=encoded_token,
                     device_id=device_id or None,
                     token_refresh_callback=self._token_refresh_callback,
                 )
-                self._client.decode_token()
-                await self._client.get_quota_info()
+                client.decode_token()
+                try:
+                    await client.get_quota_info()
+                except Exception:
+                    logger.warning("PikPak 缓存 token 首轮校验失败，尝试刷新一次")
+                    await client.refresh_access_token()
+                    await client.get_quota_info()
+                self._client = client
+                self._save_token(client)
                 logger.info("PikPak token 登录成功")
                 return True
             except Exception:
                 logger.warning("PikPak token 失效，尝试账密重新登录")
-                self._client = None
 
         if not (self.username and self.password):
             logger.warning("PikPak 未配置账密，且没有可用 token")
@@ -223,26 +234,26 @@ class PikPakService:
             logger.warning("set_encoded_token: 空 token")
             return False
         try:
-            self._client = PikPakApi(  # type: ignore[misc]
+            client = PikPakApi(  # type: ignore[misc]
                 encoded_token=encoded_token,
                 device_id=device_id or None,
                 token_refresh_callback=self._token_refresh_callback,
             )
-            self._client.decode_token()
+            client.decode_token()
             try:
-                await self._client.get_quota_info()
+                await client.get_quota_info()
             except Exception as first_err:
                 # 浏览器里拿到的 access_token 可能已经接近过期，或者和当前设备
                 # 没绑定。先强制刷新一次再验，刷新的结果会连带换掉 refresh_token。
                 logger.warning(f"首轮校验失败（{type(first_err).__name__}: {first_err}），尝试刷新 token")
-                await self._client.refresh_access_token()
-                await self._client.get_quota_info()
-            self._save_token(self._client)
+                await client.refresh_access_token()
+                await client.get_quota_info()
+            self._client = client
+            self._save_token(client)
             logger.info("PikPak encoded_token 设置成功并通过验证")
             return True
         except Exception:
             logger.exception("PikPak encoded_token 设置失败")
-            self._client = None
             return False
 
     async def login_with_password(self, username: str, password: str) -> bool:
@@ -255,21 +266,21 @@ class PikPakService:
         if not (username and password):
             return False
         try:
-            self.username, self.password = username.strip(), password
+            user_clean = username.strip()
             client = PikPakApi(  # type: ignore[misc]
-                username=self.username,
-                password=self.password,
+                username=user_clean,
+                password=password,
                 token_refresh_callback=self._token_refresh_callback,
             )
             await client.login()
             await client.get_quota_info()
+            self.username, self.password = user_clean, password
             self._client = client
             self._save_token(client)
             logger.info(f"PikPak 账密登录成功 | user={self.username}")
             return True
         except Exception as exc:
             logger.exception(f"PikPak 账密登录失败: {type(exc).__name__}: {exc}")
-            self._client = None
             return False
 
     async def quota_text(self) -> str:
@@ -297,7 +308,8 @@ class PikPakService:
     def _cached_folder(self, name: str) -> str:
         try:
             if os.path.exists(FOLDER_FILE):
-                data = json.load(open(FOLDER_FILE, "r", encoding="utf-8"))
+                with open(FOLDER_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
                 if data.get("name") == name and data.get("id"):
                     return data["id"]
         except Exception:
@@ -450,13 +462,28 @@ class PikPakService:
             return {"status": "not_found"}
         except Exception:
             logger.exception(f"查询 PikPak 任务状态失败 | task_id={task_id}")
-            return {"status": "error", "message": "查询失败"}
+            return {"status": "transient_error", "message": "查询失败"}
+
+    async def _collect_folder_files(self, folder_id: str, max_depth: int = 4) -> list[dict]:
+        """递归收集文件夹内所有文件（带深度限制）。"""
+        collected: list[dict] = []
+        queue: list[tuple[str, int]] = [(folder_id, 0)]
+        while queue:
+            cur_id, depth = queue.pop(0)
+            listing = await self._client.file_list(size=500, parent_id=cur_id)
+            for item in listing.get("files", []):
+                kind = item.get("kind")
+                if kind == "drive#file":
+                    collected.append(item)
+                elif kind == "drive#folder" and depth < max_depth and item.get("id"):
+                    queue.append((item["id"], depth + 1))
+        return collected
 
     async def _resolve_video_file(self, file_id: str) -> tuple[str, str]:
         """把 file_id 解析成具体的视频文件。
 
-        种子内含多个文件时 PikPak 会建一个文件夹，直链接口对文件夹无效，
-        这里下钻一层取最大的视频文件。
+        种子内含多个文件或嵌套目录时 PikPak 会建文件夹，直链接口对文件夹无效，
+        这里递归下钻取最大的视频文件。
         """
         try:
             info = await self._client.offline_file_info(file_id=file_id)
@@ -468,12 +495,7 @@ class PikPakService:
         if info.get("kind") != "drive#folder":
             return info.get("id", file_id), info.get("name", "")
         try:
-            listing = await self._client.file_list(size=500, parent_id=file_id)
-            files = [
-                f
-                for f in listing.get("files", [])
-                if f.get("kind") == "drive#file"
-            ]
+            files = await self._collect_folder_files(file_id, max_depth=4)
             if not files:
                 return file_id, info.get("name", "")
             videos = [
@@ -482,7 +504,7 @@ class PikPakService:
                 if str(f.get("name", "")).lower().endswith(_VIDEO_EXT)
             ]
             pool = videos or files
-            best = max(pool, key=lambda f: int(f.get("size") or 0))
+            best = max(pool, key=_safe_size)
             logger.info(
                 f"PikPak 文件夹下钻 | folder={info.get('name')} "
                 f"files={len(files)} pick={best.get('name')}"
@@ -504,23 +526,36 @@ class PikPakService:
             logger.info(f"PikPak 等待下载完成 | task_id={task_id} timeout={timeout}s")
         elapsed = 0
         last = ""
+        transient_errors = 0
         while True:
             if task_id:
                 status = await self.get_task_status(task_id, file_id)
             else:
                 status = await self.get_task_status("", file_id)
             s = status.get("status")
+            if s == "transient_error":
+                transient_errors += 1
+                if transient_errors >= 3:
+                    logger.error(
+                        f"PikPak 连续查询异常达到上限 | task_id={task_id} count={transient_errors}"
+                    )
+                    return False, ""
+                await asyncio.sleep(poll_interval)
+                elapsed += poll_interval
+                continue
+            transient_errors = 0
             if s == "complete":
                 fid = status.get("file_id") or file_id
                 if not fid:
                     logger.error(f"PikPak 完成但没有 file_id | task_id={task_id}")
                     return False, ""
+                self._last_root_id = fid
                 video_id, video_name = await self._resolve_video_file(fid)
                 if video_name:
                     self._last_name = video_name
                 logger.info(
                     f"PikPak 下载完成 | task_id={task_id} file_id={video_id} "
-                    f"name={video_name or self._last_name}"
+                    f"root_id={fid} name={video_name or self._last_name}"
                 )
                 return True, video_id
             if s == "error":
@@ -646,20 +681,35 @@ class PikPakService:
                 return "", ""
 
             target_name = pick.get("name", "")
+            # 转存前记录根目录已有同名文件 ID，防止误命中并删除旧文件
+            existing_ids: set[str] = set()
+            try:
+                pre_listing = await self._client.file_list(size=200, parent_id=None)
+                for f in pre_listing.get("files", []):
+                    if f.get("name") == target_name and f.get("id"):
+                        existing_ids.add(f["id"])
+            except Exception:
+                pass
             await self._client.restore(share_id, token, [pick.get("id")])
             logger.info(
                 f"PikPak 已请求转存 | share_id={share_id} name={target_name}"
             )
 
-            # 转存是异步的，轮询 My Pack 根目录等文件落地
+            # 转存是异步的，轮询 My Pack 根目录等新文件落地
             deadline = poll_timeout
             waited = 0
             new_id = ""
             while waited <= deadline:
                 listing = await self._client.file_list(size=200, parent_id=None)
                 for f in listing.get("files", []):
-                    if f.get("name") == target_name and f.get("kind") == "drive#file":
-                        new_id = f.get("id", "")
+                    fid_cand = f.get("id", "")
+                    if (
+                        f.get("name") == target_name
+                        and f.get("kind") == "drive#file"
+                        and fid_cand
+                        and fid_cand not in existing_ids
+                    ):
+                        new_id = fid_cand
                         break
                 if new_id:
                     break
@@ -675,6 +725,7 @@ class PikPakService:
                 except Exception:
                     logger.debug("转存文件移动到专用文件夹失败，留在根目录")
 
+            self._last_root_id = new_id
             video_id, video_name = await self._resolve_video_file(new_id)
             if video_name:
                 self._last_name = video_name

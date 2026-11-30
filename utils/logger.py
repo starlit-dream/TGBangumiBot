@@ -1,4 +1,5 @@
 import glob
+import gzip
 import os
 import sys
 
@@ -40,7 +41,7 @@ logger.add(
     encoding="utf-8",
     enqueue=True,
     backtrace=True,
-    diagnose=True,
+    diagnose=False,
     format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{line} | {message}",
 )
 
@@ -51,12 +52,21 @@ def read_recent_logs(n: int = 50, level_filter: str = "") -> list[str]:
     level_filter: 若非空，只返回包含该级别关键字的行（大小写不敏感）。
     返回字符串列表，最旧在前最新在后。
     """
-    candidates = sorted(glob.glob("logs/bot.log*"), reverse=True)
-    if not candidates:
-        return []
+    active_log = "logs/bot.log"
+    if os.path.exists(active_log):
+        target = active_log
+    else:
+        candidates = sorted(glob.glob("logs/bot.log*"), reverse=True)
+        if not candidates:
+            return []
+        target = candidates[0]
     try:
-        with open(candidates[0], "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
+        if target.endswith(".gz"):
+            with gzip.open(target, "rt", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+        else:
+            with open(target, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
     except Exception:
         return []
 

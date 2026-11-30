@@ -73,10 +73,15 @@ async def main() -> None:
     print(f"\n条目数 {len(existing)} -> {len(merged)}")
 
     if write:
-        backup = DB.with_suffix(".json.bak")
-        shutil.copy2(DB, backup)
+        DB.parent.mkdir(parents=True, exist_ok=True)
+        if DB.exists():
+            backup = DB.with_suffix(".json.bak")
+            shutil.copy2(DB, backup)
+            bak_note = f"（备份 {backup.name}）"
+        else:
+            bak_note = "（新建）"
         DB.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"已写入 {DB}（备份 {backup.name}）")
+        print(f"已写入 {DB}{bak_note}")
 
 
 if __name__ == "__main__":

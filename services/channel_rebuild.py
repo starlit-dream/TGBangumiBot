@@ -52,16 +52,32 @@ def parse_caption(text: str) -> dict | None:
     }
 
 
-async def scan_channel(client: TelegramClient, chat: int, step: int = 100, max_id: int = 30000):
+async def scan_channel(
+    client: TelegramClient,
+    chat: int,
+    step: int = 100,
+    max_id: int = 30000,
+    max_retries: int = 3,
+):
+    from telethon.errors import FloodWaitError
+
     found: dict[int, object] = {}
     empty_streak = 0
     start = 1
+    retries = 0
     while start <= max_id:
         ids = list(range(start, min(start + step, max_id + 1)))
         try:
             msgs = await client.get_messages(chat, ids=ids)
+            retries = 0
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            continue
         except Exception:  # noqa: BLE001
-            await asyncio.sleep(2)
+            retries += 1
+            if retries >= max_retries:
+                break
+            await asyncio.sleep(2 * retries)
             continue
         hit = sum(1 for m in msgs if m is not None)
         for m in msgs:
@@ -218,8 +234,10 @@ def _pad_hashes(entry: dict) -> None:
 
 def merge(existing: dict, rebuilt: dict) -> tuple[dict, list[str]]:
     """用重建结果补全现有库；现有条目已有的富字段（mikanid/sent_hashes 等）保留。"""
+    import copy
+
     notes: list[str] = []
-    merged = {k: dict(v) for k, v in existing.items()}
+    merged = copy.deepcopy(existing)
     for bgmid, new in rebuilt.items():
         old = merged.get(bgmid)
         if not old:
@@ -242,7 +260,12 @@ def merge(existing: dict, rebuilt: dict) -> tuple[dict, list[str]]:
             add = [x for x in (new.get(field) or []) if x not in cur]
             if add:
                 old[field] = sorted(cur | set(add))
-        old.setdefault("ep_message_meta", {}).update(new.get("ep_message_meta") or {})
+        if extra:
+            new_meta = new.get("ep_message_meta") or {}
+            old_meta = old.setdefault("ep_message_meta", {})
+            for e in extra:
+                if str(e) in new_meta and str(e) not in old_meta:
+                    old_meta[str(e)] = new_meta[str(e)]
     for entry in merged.values():
         _pad_hashes(entry)
     return merged, notes

@@ -21,3 +21,9 @@ data/bangumis.json
 data/pikpak_token.json
 data/pikpak_folder.json
 data/*.bak
+data/*.corrupt.*
+
+# Telethon session & one-shot startup command
+*.session
+*.session-journal
+startup_command.json

@@ -17,5 +17,8 @@
     "tg_api_hash": "",
     "pikpak_username": "",
     "pikpak_password": "",
+    "pikpak_enabled": false,
+    "use_rss": false,
+    "rss_interval_seconds": 300,
     "strict_subgroup": false
 }

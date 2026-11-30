@@ -119,6 +119,11 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.cmd_upload_ep, Command("upload_ep"))
     dp.message.register(handlers.cmd_freeze, Command("freeze"))
     dp.message.register(handlers.cmd_revoke_ep, Command("revoke_ep"))
+    # 搜索命令（放在 FSM 处理器之前，避免在输入状态下被 FSM 当普通文本吞掉）
+    dp.message.register(handlers.cmd_search, Command("search"))
+    dp.message.register(handlers.cmd_search2add, Command("search2add"))
+    dp.message.register(handlers.cmd_s, Command("s"))
+    dp.message.register(handlers.cmd_searchbangumi, Command("searchbangumi"))
     # FSM 文字输入 handlers
     dp.message.register(handlers.receive_bangumi_id, Bangumi.waiting_for_bangumi_id)
     dp.message.register(handlers.receive_mikan_id, Bangumi.waiting_for_mikan_id)
@@ -136,12 +141,6 @@ def register_commands(dp, handlers):
         handlers.receive_mikan_id_manual, Bangumi.waiting_for_mikan_id_manual
     )
     dp.message.register(handlers.receive_pikpak_token, Bangumi.waiting_for_pikpak_token)
-    # 搜索命令
-    dp.message.register(handlers.cmd_search, Command("search"))
-    dp.message.register(handlers.cmd_search2add, Command("search2add"))
-    # 只读番剧检索
-    dp.message.register(handlers.cmd_s, Command("s"))
-    dp.message.register(handlers.cmd_searchbangumi, Command("searchbangumi"))
     dp.message.register(
         handlers.receive_bangumisearch_keyword,
         Bangumi.waiting_for_bangumisearch_keyword,

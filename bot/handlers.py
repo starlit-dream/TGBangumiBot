@@ -1,4 +1,5 @@
 import asyncio
+import html
 import re
 import time
 from aiogram import types, F
@@ -668,9 +669,9 @@ class Handlers:
 
         _bot = bot or getattr(target, "bot", None)
         if _bot and self.radio_channel and self.file_channel:
-            asyncio.create_task(self._init_radio_channel(_bot, str(bgm_id), bgm_data))
-            asyncio.create_task(
-                self.bangumi_service._check_single_bangumi_by_id(
+            async def _post_subscribe():
+                await self._init_radio_channel(_bot, str(bgm_id), bgm_data)
+                await self.bangumi_service._check_single_bangumi_by_id(
                     str(bgm_id),
                     self.qbittorrent_service,
                     self.pikpak_service,
@@ -678,7 +679,14 @@ class Handlers:
                     self.radio_channel,
                     self.file_channel,
                 )
-            )
+
+            bg_tasks = getattr(self, "_bg_tasks", None)
+            if bg_tasks is None:
+                bg_tasks = set()
+                self._bg_tasks = bg_tasks
+            task = asyncio.create_task(_post_subscribe())
+            bg_tasks.add(task)
+            task.add_done_callback(bg_tasks.discard)
 
     async def _search_and_show_mikan(
         self, target, name: str, bgm_id: str, state: FSMContext, edit: bool = False
@@ -807,13 +815,10 @@ class Handlers:
         selected: 当前已勾选的字幕组名称列表
         """
         builder = InlineKeyboardBuilder()
-        for sg in subgroups:
+        for idx, sg in enumerate(subgroups):
             name = sg["name"]
             checked = "✅ " if name in selected else "☐ "
-            cb_data = f"subpick:{mode}:{bgm_id}:{name}"
-            # callback_data 长度限制 64 字节，截断名称
-            if len(cb_data.encode()) > 64:
-                cb_data = f"subpick:{mode}:{bgm_id}:{name[:20]}"
+            cb_data = f"subpick:{mode}:{bgm_id}:{idx}"
             builder.button(text=f"{checked}{name}", callback_data=cb_data)
         builder.button(
             text="✏️ 手动添加", callback_data=f"subpick_manual:{mode}:{bgm_id}"
@@ -842,10 +847,18 @@ class Handlers:
         if len(parts) < 4:
             await cb.answer("数据错误。", show_alert=True)
             return
-        mode, bgm_id, sub_name = parts[1], parts[2], parts[3]
+        mode, bgm_id, raw_key = parts[1], parts[2], parts[3]
         data = await state.get_data()
         selected: list[str] = list(data.get("selected_subs") or [])
         subgroups: list = data.get("subgroups") or []
+        sub_name = raw_key
+        if raw_key.isdigit():
+            idx = int(raw_key)
+            if 0 <= idx < len(subgroups) and isinstance(subgroups[idx], dict):
+                sub_name = str(subgroups[idx].get("name") or "")
+        if not sub_name:
+            await cb.answer("字幕组选项已失效，请重新打开。", show_alert=True)
+            return
         if sub_name in selected:
             selected.remove(sub_name)
         else:
@@ -964,6 +977,9 @@ class Handlers:
 
     async def cb_subpick_cancel(self, cb: types.CallbackQuery, state: FSMContext):
         """取消字幕组选择。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -972,6 +988,9 @@ class Handlers:
 
     async def cb_mikan_cancel(self, cb: types.CallbackQuery, state: FSMContext):
         """取消 Mikan 搜索/选择。"""
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -1392,6 +1411,9 @@ class Handlers:
         await cb.answer()
 
     async def cb_edit_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -1813,6 +1835,9 @@ class Handlers:
         await cb.answer()
 
     async def cb_freeze_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -1928,6 +1953,9 @@ class Handlers:
         await cb.answer()
 
     async def cb_revoke_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -2132,6 +2160,9 @@ class Handlers:
         await cb.answer()
 
     async def cb_upload_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -2559,17 +2590,17 @@ class Handlers:
         builder.adjust(1)
 
         preview_lines = [
-            f"文件名：<code>{filename}</code>",
+            f"文件名：<code>{html.escape(str(filename), quote=False)}</code>",
             "",
             "解析结果：",
-            f"  字幕组：{parsed_sub or '（未识别）'}",
-            f"  语言：{opt_parsed_langs or '（未识别）'}",
-            f"  格式：{opt_parsed_fmt or '（未识别）'}",
+            f"  字幕组：{html.escape(str(parsed_sub or '（未识别）'), quote=False)}",
+            f"  语言：{html.escape(str(opt_parsed_langs or '（未识别）'), quote=False)}",
+            f"  格式：{html.escape(str(opt_parsed_fmt or '（未识别）'), quote=False)}",
             "",
             "订阅默认值：",
-            f"  字幕组：{entry_sub or '（未设置）'}",
-            f"  语言：{opt_entry_langs}",
-            f"  格式：{opt_entry_fmt}",
+            f"  字幕组：{html.escape(str(entry_sub or '（未设置）'), quote=False)}",
+            f"  语言：{html.escape(str(opt_entry_langs), quote=False)}",
+            f"  格式：{html.escape(str(opt_entry_fmt), quote=False)}",
             "",
             "请选择发布时使用哪套信息：",
         ]
@@ -2634,7 +2665,7 @@ class Handlers:
 
         if not self.file_channel:
             logger.warning(f"upload_ep 文件频道未配置 | bgm_id={bgm_id} user={uid}")
-            return
+            return False
 
         canonical_filename = self._build_canonical_from_tg_filename(
             tg_filename=filename,
@@ -2686,7 +2717,7 @@ class Handlers:
                 )
         except Exception:
             logger.exception(f"upload_ep 发布到文件频道失败 | bgm_id={bgm_id} ep={ep}")
-            return
+            return False
 
         ep_message_ids = entry.setdefault("ep_message_ids", {})
         ep_message_ids[str(ep)] = sent.message_id
@@ -2805,7 +2836,7 @@ class Handlers:
             )
             return
 
-        await self._do_upload_to_channel(
+        ok = await self._do_upload_to_channel(
             bot,
             str(bgm_id),
             int(ep),
@@ -2822,7 +2853,9 @@ class Handlers:
 
         if msg:
             try:
-                await msg.edit_text("已发布到文件频道。")
+                await msg.edit_text(
+                    "已发布到文件频道。" if ok is not False else "发布到文件频道失败，请检查配置或查看日志。"
+                )
             except Exception:
                 pass
 
@@ -3016,6 +3049,10 @@ class Handlers:
             await cb.answer("数据错误。", show_alert=True)
             return
         bgm_id, ep_str, subgroup_id = parts[1], parts[2], parts[3]
+        if not ep_str.isdigit():
+            await cb.answer("集数参数无效。", show_alert=True)
+            return
+        await state.clear()
         await self._do_force_download(cb, bgm_id, int(ep_str), subgroup_id)
 
     async def cb_force_dl_no_sub(self, cb: types.CallbackQuery, state: FSMContext):
@@ -3029,6 +3066,10 @@ class Handlers:
             await cb.answer("数据错误。", show_alert=True)
             return
         bgm_id, ep_str = parts[1], parts[2]
+        if not ep_str.isdigit():
+            await cb.answer("集数参数无效。", show_alert=True)
+            return
+        await state.clear()
         await self._do_force_download(cb, bgm_id, int(ep_str), "")
 
     async def _do_force_download(
@@ -3066,6 +3107,9 @@ class Handlers:
             await msg.edit_text(prefix + ("✅ " if ok else "❌ ") + result_msg)
 
     async def cb_force_dl_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -3212,6 +3256,9 @@ class Handlers:
         await state.clear()
 
     async def cb_setsub_cancel(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         await state.clear()
         msg = _cb_message(cb)
         if msg:
@@ -3238,7 +3285,7 @@ class Handlers:
             text = "qBittorrent 未连接。"
         else:
             try:
-                torrents = self.qbittorrent_service.get_torrents()
+                torrents = await asyncio.to_thread(self.qbittorrent_service.get_torrents)
                 logger.debug(
                     f"qBittorrent 状态查询 | count={len(torrents) if torrents else 0}"
                 )
@@ -3433,7 +3480,7 @@ class Handlers:
 
         if self.qbittorrent_service:
             try:
-                torrents = self.qbittorrent_service.get_torrents()
+                torrents = await asyncio.to_thread(self.qbittorrent_service.get_torrents)
                 downloading = sum(
                     1
                     for t in torrents
@@ -3469,7 +3516,7 @@ class Handlers:
         # qBittorrent
         if self.qbittorrent_service:
             try:
-                torrents = self.qbittorrent_service.get_torrents()
+                torrents = await asyncio.to_thread(self.qbittorrent_service.get_torrents)
                 count = len(torrents) if torrents is not None else 0
                 lines.append(f"qBittorrent：已连接（种子数 {count}）")
             except Exception as e:
@@ -3504,6 +3551,7 @@ class Handlers:
             await message.answer("权限不足。")
             return
         await message.answer("⚠️ 即将重启 Bot，本次操作可能中断当前下载/上传。")
+        self.bangumi_service.save_bangumis()
         # 给消息一点时间发出去
         await asyncio.sleep(1.5)
         os.execl(sys.executable, sys.executable, *sys.argv)
@@ -3878,15 +3926,15 @@ class Handlers:
     async def _send_logs(self, target, level_filter: str = "", reply: bool = False):
         from utils.logger import read_recent_logs
 
-        lines = read_recent_logs(n=30, level_filter=level_filter)
+        lines = await asyncio.to_thread(read_recent_logs, 30, level_filter)
         if not lines:
             text = "暂无日志记录。"
         else:
-            # Telegram 消息最大 4096 字符，截断超长内容
-            content = "\n".join(lines)
+            # Telegram 消息最大 4096 字符，转义后再截断超长内容
+            content = html.escape("\n".join(lines), quote=False)
             if len(content) > 3800:
                 content = "...（已截断）\n" + content[-3700:]
-            label = f"【{level_filter}】" if level_filter else "【全部】"
+            label = f"【{html.escape(level_filter, quote=False)}】" if level_filter else "【全部】"
             text = f"📋 最近日志 {label}\n\n<pre>{content}</pre>"
 
         builder = InlineKeyboardBuilder()
@@ -3941,6 +3989,9 @@ class Handlers:
             )
 
     async def cb_manage_close(self, cb: types.CallbackQuery):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text("已关闭管理面板。")
@@ -3982,6 +4033,9 @@ class Handlers:
         await cb.answer()
 
     async def cb_reset_cancel(self, cb: types.CallbackQuery):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
         msg = _cb_message(cb)
         if msg:
             await msg.edit_text("已取消。")
@@ -4178,6 +4232,8 @@ class Handlers:
         PAGE_SIZE = 8
         items = list(bangumis.items())
         total = len(items)
+        total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        page = max(0, min(page, total_pages - 1))
         start = page * PAGE_SIZE
         end = min(start + PAGE_SIZE, total)
         page_items = items[start:end]
@@ -4198,7 +4254,7 @@ class Handlers:
         nav = []
         if page > 0:
             nav.append(("◀", f"list_page:{page - 1}"))
-        nav.append((f"{page + 1}/{(total + PAGE_SIZE - 1) // PAGE_SIZE}", "list_close"))
+        nav.append((f"{page + 1}/{total_pages}", "noop"))
         if end < total:
             nav.append(("▶", f"list_page:{page + 1}"))
         for text, data in nav:
@@ -4229,17 +4285,12 @@ class Handlers:
             await msg.edit_text("已关闭列表。", reply_markup=None)
         await cb.answer()
 
-    async def cb_list_detail(self, cb: types.CallbackQuery):
-        parts = (cb.data or "").split(":")
-        bgm_id = parts[1] if len(parts) > 1 else ""
-        back_page = int(parts[2]) if len(parts) > 2 else 0
-        if not bgm_id:
-            await cb.answer()
-            return
+    async def _render_list_detail(
+        self, msg, bgm_id: str, back_page: int, is_admin: bool = True
+    ) -> bool:
         info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
         if not info:
-            await cb.answer("番剧不存在", show_alert=True)
-            return
+            return False
         name = info.get("mainname") or bgm_id
         active = info.get("active", True)
         nowep = info.get("nowep", 0)
@@ -4263,24 +4314,43 @@ class Handlers:
             f"Bangumi：https://bgm.tv/subject/{bgm_id}"
         )
         builder = InlineKeyboardBuilder()
-        builder.button(
-            text="⏸ 暂停" if active else "▶ 恢复",
-            callback_data=f"list_act:toggle:{bgm_id}:{back_page}",
-        )
-        builder.button(
-            text="🔄 重置进度", callback_data=f"list_act:reset:{bgm_id}:{back_page}"
-        )
-        builder.button(text="✏️ 编辑字段", callback_data=f"edit_bgm:{bgm_id}")
-        builder.button(
-            text="🗑 删除订阅", callback_data=f"list_act:remove:{bgm_id}:{back_page}"
-        )
-        builder.button(text="◀ 返回列表", callback_data=f"list_page:{back_page}")
-        builder.adjust(2, 2, 1)
-        msg = _cb_message(cb)
+        if is_admin:
+            builder.button(
+                text="⏸ 暂停" if active else "▶ 恢复",
+                callback_data=f"list_act:toggle:{bgm_id}:{back_page}",
+            )
+            builder.button(
+                text="🔄 重置进度", callback_data=f"list_act:reset:{bgm_id}:{back_page}"
+            )
+            builder.button(text="✏️ 编辑字段", callback_data=f"edit_bgm:{bgm_id}")
+            builder.button(
+                text="🗑 删除订阅", callback_data=f"list_act:remove:{bgm_id}:{back_page}"
+            )
+            builder.button(text="◀ 返回列表", callback_data=f"list_page:{back_page}")
+            builder.adjust(2, 2, 1)
+        else:
+            builder.button(text="◀ 返回列表", callback_data=f"list_page:{back_page}")
+            builder.adjust(1)
         if msg:
             await msg.edit_text(
                 text, reply_markup=builder.as_markup(), disable_web_page_preview=True
             )
+        return True
+
+    async def cb_list_detail(self, cb: types.CallbackQuery):
+        parts = (cb.data or "").split(":")
+        bgm_id = parts[1] if len(parts) > 1 else ""
+        back_page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+        if not bgm_id:
+            await cb.answer()
+            return
+        msg = _cb_message(cb)
+        ok = await self._render_list_detail(
+            msg, bgm_id, back_page, is_admin=self._is_admin_cb(cb)
+        )
+        if not ok:
+            await cb.answer("番剧不存在", show_alert=True)
+            return
         await cb.answer()
 
     async def cb_list_action(self, cb: types.CallbackQuery):
@@ -4290,10 +4360,14 @@ class Handlers:
         parts = (cb.data or "").split(":")
         action = parts[1] if len(parts) > 1 else ""
         bgm_id = parts[2] if len(parts) > 2 else ""
-        back_page = int(parts[3]) if len(parts) > 3 else 0
+        back_page = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
         uid = cb.from_user.id if cb.from_user else "?"
         info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+        if not info:
+            await cb.answer("番剧不存在", show_alert=True)
+            return
         name = info.get("mainname", bgm_id)
+        msg = _cb_message(cb)
 
         if action == "toggle":
             current = info.get("active", True)
@@ -4302,8 +4376,7 @@ class Handlers:
                 f"列表切换状态 | bgm_id={bgm_id} name={name!r} active={not current} user={uid}"
             )
             await cb.answer(f"{'已暂停' if current else '已恢复'}《{name}》")
-            # 刷新详情页
-            await self.cb_list_detail(cb)
+            await self._render_list_detail(msg, bgm_id, back_page, is_admin=True)
 
         elif action == "reset":
             self.bangumi_service.update_bangumi(bgm_id, "last_sent_hash", "")
@@ -4314,14 +4387,14 @@ class Handlers:
             self.bangumi_service.update_bangumi(bgm_id, "radio_msg2_id", 0)
             logger.info(f"列表重置进度 | bgm_id={bgm_id} name={name!r} user={uid}")
             await cb.answer(f"已重置《{name}》进度")
-            await self.cb_list_detail(cb)
+            await self._render_list_detail(msg, bgm_id, back_page, is_admin=True)
 
         elif action == "remove":
+            await self._delete_bangumi_channel_messages(cb.bot, bgm_id, info)
             removed = self.bangumi_service.remove_bangumi(bgm_id)
             logger.info(f"列表删除番剧 | bgm_id={bgm_id} name={removed!r} user={uid}")
             await cb.answer(f"已删除《{removed}》")
             bangumis = self.bangumi_service.get_all_bangumis()
-            msg = _cb_message(cb)
             if msg:
                 if bangumis:
                     await self._send_list_page(msg, bangumis, page=back_page)
@@ -4408,10 +4481,18 @@ class Handlers:
         builder.button(text="关闭", callback_data="bsearch_cancel")
         builder.adjust(1)
         text = "\n".join(lines)
-        if edit and hasattr(target, "edit_text"):
+        is_media = bool(getattr(target, "photo", None)) or (
+            hasattr(target, "text") and not getattr(target, "text", None)
+        )
+        if edit and hasattr(target, "edit_text") and not is_media:
             await target.edit_text(text, reply_markup=builder.as_markup())
         else:
             await target.answer(text, reply_markup=builder.as_markup())
+            if edit and is_media and hasattr(target, "delete"):
+                try:
+                    await target.delete()
+                except Exception:
+                    pass
 
     async def cb_bsearch_pick(self, cb: types.CallbackQuery):
         """显示番剧详情（只读，不订阅）。"""
@@ -4452,15 +4533,22 @@ class Handlers:
             rating_line = self.bangumi_service._calc_rating_line(data.get("rating"))
             image_url = data.get("image_url") or ""
 
+            safe_name = html.escape(str(name), quote=False)
+            safe_name_jp = html.escape(str(name_jp), quote=False)
+            safe_air_date = html.escape(str(air_date), quote=False)
+            safe_weekday = html.escape(str(weekday), quote=False)
+            safe_rating = html.escape(str(rating_line), quote=False)
+            safe_summary = html.escape(str(summary[:300]), quote=False)
+            safe_local = html.escape(str(self._build_local_match_detail(bgm_id)), quote=False)
             text = (
-                f"<b>{name}</b>"
-                + (f"\n{name_jp}" if name_jp and name_jp != name else "")
-                + f"\n放送：{air_date}"
-                + (f"（{weekday}）" if weekday else "")
+                f"<b>{safe_name}</b>"
+                + (f"\n{safe_name_jp}" if name_jp and name_jp != name else "")
+                + f"\n放送：{safe_air_date}"
+                + (f"（{safe_weekday}）" if weekday else "")
                 + f"\n集数：{episodes or '未知'}"
-                + (f"\n{rating_line}" if rating_line else "")
-                + (f"\n\n简介：{summary[:300]}" if summary else "")
-                + self._build_local_match_detail(bgm_id)
+                + (f"\n{safe_rating}" if rating_line else "")
+                + (f"\n\n简介：{safe_summary}" if summary else "")
+                + safe_local
                 + f"\n\nBangumi：https://bgm.tv/subject/{bgm_id}"
             )
         except Exception:
@@ -4524,7 +4612,13 @@ class Handlers:
             try:
                 await msg.delete()
             except Exception:
-                await msg.edit_text("已关闭。", reply_markup=None)
+                try:
+                    if msg.photo or not msg.text:
+                        await msg.edit_caption(caption="已关闭。", reply_markup=None)
+                    else:
+                        await msg.edit_text("已关闭。", reply_markup=None)
+                except Exception:
+                    pass
 
     async def cb_bsearch_back(self, cb: types.CallbackQuery):
         """从详情返回到当前条目所在的搜索结果页。"""
@@ -4539,19 +4633,24 @@ class Handlers:
             bgm_data = await self.bangumi_service.get_bangumi_info(int(bgm_id))
         except Exception:
             bgm_data = {}
+        async def _fallback_reprompt():
+            tip = "请使用 /search、/s 或 /searchbangumi 重新搜索。"
+            if msg.photo or not msg.text:
+                await msg.answer(tip)
+                try:
+                    await msg.delete()
+                except Exception:
+                    pass
+            else:
+                await msg.edit_text(tip, reply_markup=None)
+
         keyword = (bgm_data.get("name_cn") or bgm_data.get("name") or "").strip()
         if not keyword:
-            await msg.edit_text(
-                "请使用 /search、/s 或 /searchbangumi 重新搜索。",
-                reply_markup=None,
-            )
+            await _fallback_reprompt()
             return
         results = await self.bangumi_service.search_bangumi(keyword, limit=10)
         if not results:
-            await msg.edit_text(
-                "请使用 /search、/s 或 /searchbangumi 重新搜索。",
-                reply_markup=None,
-            )
+            await _fallback_reprompt()
             return
         target_page = 0
         for idx, item in enumerate(results):

@@ -178,21 +178,31 @@ async def _execute_startup_command_file():
         return
 
     try:
-        with STARTUP_COMMAND_FILE.open("r", encoding="utf-8-sig") as f:
-            command_data = json.load(f)
-    except json.JSONDecodeError as e:
-        logger.error(
-            f"启动命令文件 JSON 解析失败 | path={STARTUP_COMMAND_FILE} error={e}"
-        )
-    except Exception:
-        logger.exception(f"读取启动命令文件失败 | path={STARTUP_COMMAND_FILE}")
-    else:
-        method_name = (command_data.get("method") or "").strip()
+        try:
+            with STARTUP_COMMAND_FILE.open("r", encoding="utf-8-sig") as f:
+                command_data = json.load(f)
+        except json.JSONDecodeError as e:
+            logger.error(
+                f"启动命令文件 JSON 解析失败 | path={STARTUP_COMMAND_FILE} error={e}"
+            )
+            return
+        except Exception:
+            logger.exception(f"读取启动命令文件失败 | path={STARTUP_COMMAND_FILE}")
+            return
+
+        if not isinstance(command_data, dict):
+            logger.error(
+                f"启动命令文件顶层必须为 JSON 对象 | path={STARTUP_COMMAND_FILE}"
+            )
+            return
+
+        raw_method = command_data.get("method")
+        method_name = raw_method.strip() if isinstance(raw_method, str) else ""
         args = command_data.get("args", [])
         kwargs = command_data.get("kwargs", {})
 
         if not method_name:
-            logger.error(f"启动命令文件缺少 method 字段 | path={STARTUP_COMMAND_FILE}")
+            logger.error(f"启动命令文件缺少有效的 method 字段 | path={STARTUP_COMMAND_FILE}")
         elif not isinstance(args, list):
             logger.error(f"启动命令文件 args 必须为数组 | path={STARTUP_COMMAND_FILE}")
         elif not isinstance(kwargs, dict):
@@ -221,14 +231,14 @@ async def _execute_startup_command_file():
                     logger.info(f"启动命令执行完成 | method={method_name}")
                 except Exception:
                     logger.exception(f"执行启动命令失败 | method={method_name}")
-
-    try:
-        STARTUP_COMMAND_FILE.unlink()
-        logger.info(f"启动命令文件已删除 | path={STARTUP_COMMAND_FILE}")
-    except FileNotFoundError:
-        pass
-    except Exception:
-        logger.exception(f"删除启动命令文件失败 | path={STARTUP_COMMAND_FILE}")
+    finally:
+        try:
+            STARTUP_COMMAND_FILE.unlink()
+            logger.info(f"启动命令文件已删除 | path={STARTUP_COMMAND_FILE}")
+        except FileNotFoundError:
+            pass
+        except Exception:
+            logger.exception(f"删除启动命令文件失败 | path={STARTUP_COMMAND_FILE}")
 
 
 async def periodic_check():
@@ -272,10 +282,12 @@ async def main():
     await _execute_startup_command_file()
     if USE_RSS:
         logger.info(f"使用 RSS 模式 | 间隔={RSS_INTERVAL_SECONDS}s")
-        asyncio.create_task(rss_check_loop())
+        bg_task = asyncio.create_task(rss_check_loop())
+        active_interval = RSS_INTERVAL_SECONDS
     else:
         logger.info(f"使用轮询模式 | 间隔={CHECK_INTERVAL_SECONDS}s")
-        asyncio.create_task(periodic_check())
+        bg_task = asyncio.create_task(periodic_check())
+        active_interval = CHECK_INTERVAL_SECONDS
 
     # 向管理员发送上线通知
     if ADMIN_ID:
@@ -288,7 +300,7 @@ async def main():
                 ADMIN_ID,
                 f"✅ Bot 已上线\n"
                 f"时间：{now}\n"
-                f"检查间隔：{CHECK_INTERVAL_SECONDS} 秒\n"
+                f"检查间隔：{active_interval} 秒\n"
                 f"qBittorrent：{qbt_status}",
             )
         except Exception:
@@ -296,7 +308,19 @@ async def main():
 
     # 启动 Bot 轮询
     logger.info("开始轮询 Telegram 更新...")
-    await dp.start_polling(bot, skip_updates=True)
+    try:
+        await dp.start_polling(bot, skip_updates=True)
+    finally:
+        bg_task.cancel()
+        try:
+            await bg_task
+        except asyncio.CancelledError:
+            pass
+        if pikpak_service:
+            try:
+                await pikpak_service.close()
+            except Exception:
+                logger.debug("关闭 PikPak 客户端异常")
 
 
 if __name__ == "__main__":

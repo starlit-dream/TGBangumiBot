@@ -84,13 +84,13 @@ _ACODEC_PATTERNS = [
 # ── 来源 ──────────────────────────────────────────────────────────────────────
 _SOURCE_PATTERNS = [
     (r"(?:WEB-DL|WebDL|WEBRip|WebRip)", "WEB"),
-    (r"(?:BDRip|BD|BluRay|Blu-Ray)",    "BD"),
-    (r"(?:DVDRip|DVD)",                  "DVD"),
-    (r"(?:HDTV|TV)",                     "TV"),
-    (r"Baha",                            "Baha"),
-    (r"(?:CR|Crunchyroll)",              "CR"),
-    (r"(?:B-Global|Bilibili)",           "Bilibili"),
-    (r"(?:Netflix|NF)",                  "Netflix"),
+    (r"(?:BDRip|\bBD\b|BluRay|Blu-Ray)", "BD"),
+    (r"(?:DVDRip|\bDVD\b)",              "DVD"),
+    (r"(?:HDTV|\bTV\b)",                 "TV"),
+    (r"\bBaha\b",                        "Baha"),
+    (r"(?:\bCR\b|Crunchyroll)",          "CR"),
+    (r"(?:B-Global|Bilibili)",             "Bilibili"),
+    (r"(?:Netflix|\bNF\b)",              "Netflix"),
 ]
 
 # ── 封装格式 ──────────────────────────────────────────────────────────────────
@@ -103,14 +103,22 @@ _CONTAINER_PATTERNS = [
 
 # ── 全集/批量关键词 ───────────────────────────────────────────────────────────
 _BATCH_PATTERNS = [
-    r"全集", r"合集", r"BATCH", r"COMPLETE",
-    r"\d+[-~～到]\d+",   # 集数范围如 01-12
-    r"01[-~](?:END|FIN)",
+    r"全集", r"合集", r"\bBATCH\b", r"\bCOMPLETE\b",
+    r"01\s*[-~～到]\s*(?:END|FIN)\b",
 ]
 
 # ── OVA/SP ────────────────────────────────────────────────────────────────────
 _OVA_PATTERN = re.compile(r"\bOVA\b", re.IGNORECASE)
-_SP_PATTERN  = re.compile(r"\b(?:SP|SPECIAL|特别篇|特典|OAD)\b", re.IGNORECASE)
+_SP_PATTERN  = re.compile(r"(?:\b(?:SP|SPECIAL|OAD)\b|特别篇|特典)", re.IGNORECASE)
+
+# 排除常见视频编码/位深里的数字连字符（如 x265-10bit / H264-10bit / AVC-8bit）
+_CODEC_HYPHEN_NOISE = re.compile(
+    r"(?:x264|x265|h\.?264|h\.?265|hevc|avc|av1|flac|aac)[-_\s]*\d+bit",
+    re.IGNORECASE,
+)
+_RANGE_PATTERN = re.compile(
+    r"(?:^|[\[\(（【\s第])(\d{1,3})\s*[-~～到]\s*(\d{1,3})(?:[\]\)）】\s话集回]|$)"
+)
 
 
 def parse_torrent_title(title: str) -> TorrentInfo:
@@ -139,11 +147,15 @@ def parse_torrent_title(title: str) -> TorrentInfo:
             break
 
     # ── 集数范围（全集包）─────────────────────────────────────────────────────
-    range_match = re.search(r"(\d{1,3})\s*[-~～到]\s*(\d{1,3})", title)
-    if range_match:
-        info.ep_start = int(range_match.group(1))
-        info.ep_end   = int(range_match.group(2))
-        info.is_batch = True
+    cleaned_for_range = _CODEC_HYPHEN_NOISE.sub(" ", title)
+    for rm in _RANGE_PATTERN.finditer(cleaned_for_range):
+        s_ep = int(rm.group(1))
+        e_ep = int(rm.group(2))
+        if 0 < s_ep < e_ep <= 500:
+            info.ep_start = s_ep
+            info.ep_end   = e_ep
+            info.is_batch = True
+            break
 
     # ── 单集集数 ──────────────────────────────────────────────────────────────
     if info.ep_start < 0:
@@ -158,6 +170,7 @@ def parse_torrent_title(title: str) -> TorrentInfo:
             r"第\s*(\d{1,3})\s*[话集回]?",
             r"EP\.?\s*(\d{1,3})",
             r"E(\d{2,3})(?:\b|_)",
+            r"(?:^|\s)-\s*(\d{1,3})(?:v\d)?\s*(?:END)?\s*(?:\[|$|\s|\.)",
             r"[-\s_]\s*(\d{1,3})(?:\.5)?\s*(?:END)?\s*(?:\[|$|\s)",
             r"\s(\d{2,3})(?:v\d)?(?:\s|\[|$)",
         ]
@@ -211,7 +224,7 @@ def parse_torrent_title(title: str) -> TorrentInfo:
 
 def is_single_episode(info: TorrentInfo) -> bool:
     """是否为单集（非全集包，非OVA/SP，有明确集数）。"""
-    return not info.is_batch and info.ep_start > 0
+    return not info.is_batch and not info.is_ova and not info.is_sp and info.ep_start > 0
 
 
 def episode_matches(info: TorrentInfo, target_ep: int) -> bool:

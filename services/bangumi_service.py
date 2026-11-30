@@ -1,7 +1,10 @@
 import asyncio
+import html as _html
 import json
 import os
 import re
+import shutil
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -463,25 +466,48 @@ class BangumiService:
                     return {}
                 data = json.loads(content)
                 if not isinstance(data, dict):
-                    return {}
+                    raise ValueError("bangumis.json 顶层不是 JSON 对象")
                 migrated: dict[str, dict] = {}
                 for k, v in data.items():
                     migrated[str(k)] = self._migrate_entry(v)
                 return migrated
         except Exception:
             logger.exception(f"读取 bangumis.json 失败 | path={self.bangumis_file}")
-            return {}
+            # 备份损坏文件，避免后续保存静默覆盖原始数据
+            try:
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                corrupt_bak = f"{self.bangumis_file}.corrupt.{ts}"
+                shutil.copy2(self.bangumis_file, corrupt_bak)
+                logger.error(f"已备份损坏的 bangumis.json | backup={corrupt_bak}")
+            except Exception:
+                logger.exception("备份损坏的 bangumis.json 失败")
+            raise
 
     def _save_bangumis(self) -> None:
+        tmp_path = ""
         try:
             os.makedirs(self.data_dir, exist_ok=True)
-            with open(self.bangumis_file, "w", encoding="utf-8") as f:
+            tmp_path = f"{self.bangumis_file}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(self.bangumis, f, ensure_ascii=False, indent=4)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(self.bangumis_file):
+                try:
+                    shutil.copy2(self.bangumis_file, f"{self.bangumis_file}.bak")
+                except Exception:
+                    pass
+            os.replace(tmp_path, self.bangumis_file)
             logger.debug(
                 f"bangumis.json 已保存 | path={self.bangumis_file} entries={len(self.bangumis)}"
             )
         except Exception:
             logger.exception(f"保存 bangumis.json 失败 | path={self.bangumis_file}")
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
 
     # ── Tag 过滤工具 ──────────────────────────────────────────────────────────
 
@@ -526,7 +552,7 @@ class BangumiService:
         if total_votes > 0:
             mean = weighted_sum / total_votes
             variance = weighted_sq_sum / total_votes - mean * mean
-            std = variance**0.5
+            std = max(0.0, variance) ** 0.5
         else:
             std = 0.0
         if std < 1.0:
@@ -639,7 +665,7 @@ class BangumiService:
         """
         ok = 0
         fail = 0
-        for bgm_id, entry in self.bangumis.items():
+        for bgm_id, entry in list(self.bangumis.items()):
             try:
                 info = await self.get_bangumi_info(bgm_id)
                 if not info:
@@ -671,7 +697,7 @@ class BangumiService:
         """为所有番剧刷新名称标签、本地名称，并回刷频道消息。"""
         ok = 0
         fail = 0
-        for bgm_id, entry in self.bangumis.items():
+        for bgm_id, entry in list(self.bangumis.items()):
             try:
                 bgm_data = await self.get_bangumi_info(bgm_id)
                 if not bgm_data:
@@ -918,7 +944,8 @@ class BangumiService:
             if tok
         )
         meta_dirty = False
-        for ep_str, meta in ep_meta.items():
+        try:
+          for ep_str, meta in list(ep_meta.items()):
             if not isinstance(meta, dict):
                 continue
             message_id = meta.get("message_id") or ep_message_ids.get(str(ep_str))
@@ -966,17 +993,23 @@ class BangumiService:
                 tag_line=str(meta.get("tag_line") or ""),
                 original_name=str(meta.get("original_name") or ""),
             )
-            await self.edit_file_channel_title(
-                bot,
-                file_channel,
-                message_id=message_id,
-                kind=kind,
-                body=body,
-                bgm_id=str(bgm_id),
-                ep=str(ep_str),
-            )
-        if meta_dirty:
-            self._save_bangumis()
+            try:
+                await self.edit_file_channel_title(
+                    bot,
+                    file_channel,
+                    message_id=message_id,
+                    kind=kind,
+                    body=body,
+                    bgm_id=str(bgm_id),
+                    ep=str(ep_str),
+                )
+            except Exception:
+                logger.exception(
+                    f"回刷文件频道单集标题失败，继续处理后续集数 | bgm_id={bgm_id} ep={ep_str} msg_id={message_id}"
+                )
+        finally:
+            if meta_dirty:
+                self._save_bangumis()
 
     async def edit_file_channel_title(
         self,
@@ -1146,19 +1179,10 @@ class BangumiService:
             if torrent_hash == (info.get("last_sent_hash") or ""):
                 return True  # 已处理过，停止遍历
 
-            # 更新 entry：last_sent_hash + nowep 去重计数
             entry = self.bangumis[bgm_id]
             sent_hashes: list = entry.setdefault("sent_hashes", [])
-            if torrent_hash not in sent_hashes:
-                sent_hashes.append(torrent_hash)
-                entry["nowep"] = len(sent_hashes)
-            # 若格式/语言偏好仍为默认值，尝试用当前标题自动补全。
-            self._update_entry_from_torrent_info(entry, title)
-
-            entry["last_sent_hash"] = torrent_hash
-            if not entry.get("mainname"):
-                entry["mainname"] = title.split(" ")[0]
-            self._save_bangumis()
+            if torrent_hash in sent_hashes:
+                return False  # 已推送过的旧 hash，跳过不重复处理
 
             bgm_data = await self.get_bangumi_info(bgm_id)
             if not bgm_data:
@@ -1167,6 +1191,17 @@ class BangumiService:
                     f"title={title!r}"
                 )
                 return False
+
+            # 更新 entry：last_sent_hash + nowep 去重计数
+            sent_hashes.append(torrent_hash)
+            entry["nowep"] = len(sent_hashes)
+            # 若格式/语言偏好仍为默认值，尝试用当前标题自动补全。
+            self._update_entry_from_torrent_info(entry, title)
+
+            entry["last_sent_hash"] = torrent_hash
+            if not entry.get("mainname"):
+                entry["mainname"] = title.split(" ")[0]
+            self._save_bangumis()
 
             mainname = (
                 entry.get("mainname")
@@ -1195,15 +1230,17 @@ class BangumiService:
             pikpak_enabled = self.pikpak_enabled and pikpak_service is not None
 
             if qbittorrent_service:
-                qbittorrent_service.add_torrent(magnet)
+                await asyncio.to_thread(qbittorrent_service.add_torrent, magnet)
                 ok, file_path, filename = await self._wait_for_download(
                     torrent_hash, qbittorrent_service
                 )
                 if ok and file_path and os.path.exists(file_path):
                     got_path, got_name = file_path, filename
                     self._update_entry_from_torrent_info(entry, filename)
-                    qbittorrent_service.delete_torrent(
-                        torrent_hash, delete_files=False
+                    await asyncio.to_thread(
+                        qbittorrent_service.delete_torrent,
+                        torrent_hash,
+                        False,
                     )
                 else:
                     logger.warning(
@@ -1211,8 +1248,10 @@ class BangumiService:
                         f"pikpak_enabled={pikpak_enabled}"
                     )
                     try:
-                        qbittorrent_service.delete_torrent(
-                            torrent_hash, delete_files=True
+                        await asyncio.to_thread(
+                            qbittorrent_service.delete_torrent,
+                            torrent_hash,
+                            True,
                         )
                     except Exception:
                         logger.exception("清理失败种子异常")
@@ -1470,17 +1509,16 @@ class BangumiService:
                 f"RSS 发现新集 | bgm_id={bgm_id} title={title!r} hash={torrent_hash[:8]}…"
             )
 
-            # 复用现有 HTML 页面处理（需要构造伪 row）——改为直接内联下载+推送逻辑
-            # 更新 entry
-            sent_hashes.append(torrent_hash)
-            info["nowep"] = len(sent_hashes)
-            info["last_sent_hash"] = torrent_hash
-            self._save_bangumis()
-
+            # 先获取番剧元数据，失败时不提前写入进度，避免永久跳集
             bgm_data = await self.get_bangumi_info(bgm_id)
             if not bgm_data:
                 logger.error(f"RSS: 获取番剧信息失败 | bgm_id={bgm_id}")
                 continue
+
+            sent_hashes.append(torrent_hash)
+            info["nowep"] = len(sent_hashes)
+            info["last_sent_hash"] = torrent_hash
+            self._save_bangumis()
 
             mainname = (
                 info.get("mainname")
@@ -1503,14 +1541,16 @@ class BangumiService:
             pikpak_enabled = self.pikpak_enabled and pikpak_service is not None
 
             if qbittorrent_service:
-                qbittorrent_service.add_torrent(magnet)
+                await asyncio.to_thread(qbittorrent_service.add_torrent, magnet)
                 dl_ok, file_path, filename = await self._wait_for_download(
                     torrent_hash, qbittorrent_service
                 )
                 if dl_ok and file_path and os.path.exists(file_path):
                     got_path, got_name = file_path, filename
-                    qbittorrent_service.delete_torrent(
-                        torrent_hash, delete_files=False
+                    await asyncio.to_thread(
+                        qbittorrent_service.delete_torrent,
+                        torrent_hash,
+                        False,
                     )
                 else:
                     logger.warning(
@@ -1518,8 +1558,10 @@ class BangumiService:
                         f"hash={torrent_hash[:8]}…"
                     )
                     try:
-                        qbittorrent_service.delete_torrent(
-                            torrent_hash, delete_files=True
+                        await asyncio.to_thread(
+                            qbittorrent_service.delete_torrent,
+                            torrent_hash,
+                            True,
                         )
                     except Exception:
                         logger.exception("RSS: 清理失败种子异常")
@@ -1575,6 +1617,7 @@ class BangumiService:
                     f"RSS: qBT 与 PikPak 都未取到文件 | bgm_id={bgm_id}"
                 )
                 self._enqueue_retry(bgm_id, magnet, title)
+                continue
 
             if file_msg_id:
                 ep_message_ids = info.setdefault("ep_message_ids", {})
@@ -1644,7 +1687,10 @@ class BangumiService:
                 )
             )
         if tasks:
-            await asyncio.gather(*tasks)
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for res in results:
+                if isinstance(res, Exception):
+                    logger.error(f"RSS 单番检查异常: {res!r}")
         logger.info("RSS 检查完成")
 
     async def _check_single_bangumi_by_id(
@@ -1918,20 +1964,30 @@ class BangumiService:
                 torrent_hash = match.group(1).upper()
                 # 重试同样 qBT 优先，PikPak 只做兜底
                 if qbittorrent_service:
-                    qbittorrent_service.add_torrent(magnet)
+                    await asyncio.to_thread(qbittorrent_service.add_torrent, magnet)
                     dl_ok, fp, fn = await self._wait_for_download(
                         torrent_hash, qbittorrent_service
                     )
                     if dl_ok and fp and os.path.exists(fp):
                         file_path, filename = fp, fn
                         ok = True
+                        try:
+                            await asyncio.to_thread(
+                                qbittorrent_service.delete_torrent,
+                                torrent_hash,
+                                False,
+                            )
+                        except Exception:
+                            logger.exception("重试成功后清理 qBT 种子任务异常")
                     else:
                         logger.warning(
                             f"重试 qBT 下载失败 | bgm_id={bgm_id} attempt={retries + 1}"
                         )
                         try:
-                            qbittorrent_service.delete_torrent(
-                                torrent_hash, delete_files=True
+                            await asyncio.to_thread(
+                                qbittorrent_service.delete_torrent,
+                                torrent_hash,
+                                True,
                             )
                         except Exception:
                             logger.exception("重试清理失败种子异常")
@@ -1955,8 +2011,9 @@ class BangumiService:
                 logger.exception(
                     f"重试下载异常 | bgm_id={bgm_id} title={title!r} attempt={retries + 1}"
                 )
+            uploaded_msg_id = 0
             if ok and file_path:
-                await self._upload_retried_episode(
+                uploaded_msg_id = await self._upload_retried_episode(
                     bgm_id,
                     entry,
                     torrent_hash,
@@ -1967,6 +2024,11 @@ class BangumiService:
                     radio_channel,
                     file_channel,
                 )
+            if uploaded_msg_id:
+                bad_hashes = entry.get("bad_hashes")
+                if isinstance(bad_hashes, list) and torrent_hash in bad_hashes:
+                    bad_hashes.remove(torrent_hash)
+                    self._save_bangumis()
                 logger.info(
                     f"重试成功并已推送 | bgm_id={bgm_id} title={title!r} "
                     f"attempt={retries + 1}"
@@ -2091,7 +2153,10 @@ class BangumiService:
                     )
                 )
             if tasks:
-                await asyncio.gather(*tasks)
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for res in results:
+                    if isinstance(res, Exception):
+                        logger.error(f"单番检查异常: {res!r}")
 
     @staticmethod
     def _row_title(row) -> str:
@@ -2127,8 +2192,14 @@ class BangumiService:
                 )
                 return []
 
+        bad_hashes = set(info.get("bad_hashes") or [])
         picked: list[tuple[int, object]] = []
         for row in pool:
+            mag, _ = self._extract_magnet(row)
+            if mag and bad_hashes:
+                hm = re.search(r"btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})", mag)
+                if hm and hm.group(1).upper() in bad_hashes:
+                    continue
             title = self._row_title(row)
             if not title:
                 continue
@@ -2375,9 +2446,11 @@ class BangumiService:
                     )
                     return
 
+            single_ep_mode = nowep > 0
+            before_nowep = int(self.bangumis.get(bgm_id, {}).get("nowep") or 0)
             for row in rows:
                 # 返回 True 表示遇到已处理过的 hash，停止遍历
-                if await self._process_torrent_row(
+                stop = await self._process_torrent_row(
                     row,
                     bgm_id,
                     info,
@@ -2386,8 +2459,13 @@ class BangumiService:
                     bot,
                     radio_channel,
                     file_channel,
-                ):
+                )
+                if stop:
                     break
+                if single_ep_mode:
+                    after_nowep = int(self.bangumis.get(bgm_id, {}).get("nowep") or 0)
+                    if after_nowep > before_nowep:
+                        break
         except Exception:
             name = self.bangumis.get(bgm_id, {}).get("mainname", "?")
             logger.exception(
@@ -2595,7 +2673,7 @@ class BangumiService:
             "forcedUP",
         }
         while elapsed < self.qbt_poll_timeout:
-            info = qbittorrent_service.get_torrent_info(torrent_hash)
+            info = await asyncio.to_thread(qbittorrent_service.get_torrent_info, torrent_hash)
             if info:
                 state = info.get("state", "")
                 progress = info.get("progress", 0)
@@ -2616,7 +2694,7 @@ class BangumiService:
                 if state in _DONE_STATES or progress >= 1.0:
                     # 获取文件路径
                     save_path = info.get("save_path") or self.download_path
-                    files = qbittorrent_service.get_torrent_files(torrent_hash)
+                    files = await asyncio.to_thread(qbittorrent_service.get_torrent_files, torrent_hash)
                     if files:
                         # 找最大的视频文件
                         video_exts = {
@@ -2722,9 +2800,9 @@ class BangumiService:
             f"放送结束：{end_date}",
         ]
         if official_site:
-            lines.append(f"官方网站：{official_site}")
-        lines.append(f"收录字幕组：{sub}")
-        lines.append(f"收录格式：{'、'.join(fmt_list)}")
+            lines.append(f"官方网站：{_html.escape(str(official_site), quote=False)}")
+        lines.append(f"收录字幕组：{_html.escape(str(sub), quote=False)}")
+        lines.append(f"收录格式：{_html.escape('、'.join(fmt_list), quote=False)}")
 
         return "\n".join(lines)
 
@@ -2765,6 +2843,7 @@ class BangumiService:
                 ep_title = f"{name_jp} / {name_cn}"
             elif name_jp or name_cn:
                 ep_title = name_jp or name_cn
+            ep_title = _html.escape(ep_title, quote=False)
 
             msg_id = ep_message_ids.get(str(i))
             # channel 可能是 @username 或数字 id
@@ -2934,7 +3013,7 @@ class BangumiService:
         )
         try:
             video = FSInputFile(file_path, filename=filename)
-            meta = _probe_video_meta(file_path)
+            meta = await asyncio.to_thread(_probe_video_meta, file_path)
             if meta:
                 logger.info(f"视频元数据 | file={filename} meta={meta}")
             msg = await bot.send_video(
@@ -3245,10 +3324,6 @@ class BangumiService:
         if not mikan_id:
             return False, "该番剧未配置 Mikan ID"
 
-        # 构建 URL：若指定字幕组则访问字幕组子页面
-        if subgroup_id:
-            url = f"https://mikanani.me/Home/Bangumi/{mikan_id}#subgroup-{subgroup_id}"
-            # Mikan 字幕组过滤实际上是同一页，通过 anchor 区分；直接用番剧页面爬全表再过滤
         url = f"https://mikanani.me/Home/Bangumi/{mikan_id}"
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
@@ -3266,19 +3341,23 @@ class BangumiService:
 
         soup = BeautifulSoup(html, "html.parser")
 
-        # 若指定字幕组，找到对应的 subgroup 区块内的行
+        # 若指定字幕组，按 Mikan 实际 DOM 结构定位 <div class="subgroup-text" id="{id}"> 后的同级表格
         rows_to_check = []
         if subgroup_id:
-            # Mikan 使用 <div id="subgroup-{id}"> 包裹各字幕组区块
-            sg_div = soup.find(id=f"subgroup-{subgroup_id}")
             from bs4 import Tag
 
+            sg_div = soup.find("div", class_="subgroup-text", id=str(subgroup_id)) or soup.find(
+                id=f"subgroup-{subgroup_id}"
+            )
             if sg_div and isinstance(sg_div, Tag):
-                rows_to_check = sg_div.select("table.table tbody tr")
+                tbl = sg_div.find_next_sibling("table")
+                if tbl and isinstance(tbl, Tag):
+                    rows_to_check = tbl.select("tbody tr")
+                else:
+                    rows_to_check = sg_div.select("table.table tbody tr")
         if not rows_to_check:
-            table = soup.select_one("table.table")
-            if table:
-                rows_to_check = table.select("tbody tr")
+            for table in soup.select("table.table"):
+                rows_to_check.extend(table.select("tbody tr"))
 
         if not rows_to_check:
             return False, "Mikan 页面未找到种子列表"
@@ -3438,24 +3517,23 @@ class BangumiService:
                     share_link, folder_id
                 )
                 if file_id:
-                    url = await pikpak_service.get_download_url(file_id)
-                    if url:
-                        path = await self._download_url_to_file(
-                            url, name or title
-                        )
-                        if path and os.path.exists(path):
-                            logger.info(
-                                f"PikPak 分享转存取回成功 | name={name} path={path}"
-                            )
-                            try:
-                                await pikpak_service.delete_file(file_id)
-                            except Exception:
-                                logger.debug("清理云端转存文件失败")
-                            return path, os.path.basename(path)
                     try:
-                        await pikpak_service.delete_file(file_id)
-                    except Exception:
-                        logger.debug("清理云端转存文件失败")
+                        url = await pikpak_service.get_download_url(file_id)
+                        if url:
+                            path = await self._download_url_to_file(
+                                url, name or title
+                            )
+                            if path and os.path.exists(path):
+                                logger.info(
+                                    f"PikPak 分享转存取回成功 | name={name} path={path}"
+                                )
+                                return path, os.path.basename(path)
+                    finally:
+                        cleanup_id = getattr(pikpak_service, "last_root_id", "") or file_id
+                        try:
+                            await pikpak_service.delete_file(cleanup_id)
+                        except Exception:
+                            logger.debug("清理云端转存文件失败")
 
         # 2) 磁力离线下载兜底
         task_id, file_id = await pikpak_service.offline_download(magnet)
@@ -3467,14 +3545,17 @@ class BangumiService:
             logger.warning(f"PikPak 离线下载未完成 | task_id={task_id}")
             return "", ""
         name = pikpak_service.last_name or title
-        url = await pikpak_service.get_download_url(file_id)
+        cleanup_id = getattr(pikpak_service, "last_root_id", "") or file_id
         path = ""
-        if url:
-            path = await self._download_url_to_file(url, name)
         try:
-            await pikpak_service.delete_file(file_id)
-        except Exception:
-            logger.debug("清理云端离线文件失败")
+            url = await pikpak_service.get_download_url(file_id)
+            if url:
+                path = await self._download_url_to_file(url, name)
+        finally:
+            try:
+                await pikpak_service.delete_file(cleanup_id)
+            except Exception:
+                logger.debug("清理云端离线文件失败")
         if path and os.path.exists(path):
             return path, os.path.basename(path)
         return "", ""
@@ -3490,7 +3571,7 @@ class BangumiService:
         dest_path = os.path.join(dest_dir, safe_name)
         if os.path.exists(dest_path):
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            dest_path = os.path.join(dest_dir, f"{base}_{ts}{ext}")
+            dest_path = os.path.join(dest_dir, f"{base}_{ts}_{uuid.uuid4().hex[:6]}{ext}")
 
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=300)
         try:

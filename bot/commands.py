@@ -128,6 +128,9 @@ def register_commands(dp, handlers):
     dp.message.register(handlers.receive_bangumi_id, Bangumi.waiting_for_bangumi_id)
     dp.message.register(handlers.receive_mikan_id, Bangumi.waiting_for_mikan_id)
     dp.message.register(handlers.receive_edit_value, Bangumi.waiting_for_edit_value)
+    dp.message.register(
+        handlers.receive_edit_multi_manual, Bangumi.waiting_for_edit_multi_manual
+    )
     dp.message.register(handlers.receive_alias_manual, Bangumi.waiting_for_alias_manual)
     dp.message.register(
         handlers.handle_remove_id, Bangumi.waiting_for_remove_bangumi_id

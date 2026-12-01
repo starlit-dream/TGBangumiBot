@@ -354,6 +354,21 @@ class Handlers:
             self.cb_edit_set_bool, F.data.startswith("edit_bool:")
         )
         dp.callback_query.register(
+            self.cb_edit_set_res, F.data.startswith("edit_res:")
+        )
+        dp.callback_query.register(
+            self.cb_edit_multi_toggle, F.data.startswith("edit_mtog:")
+        )
+        dp.callback_query.register(
+            self.cb_edit_multi_manual, F.data.startswith("edit_mman:")
+        )
+        dp.callback_query.register(
+            self.cb_edit_multi_clear, F.data.startswith("edit_mclr:")
+        )
+        dp.callback_query.register(
+            self.cb_edit_multi_confirm, F.data.startswith("edit_mcfm:")
+        )
+        dp.callback_query.register(
             self.cb_edit_select_field, F.data.startswith("edit_field:")
         )
         dp.callback_query.register(
@@ -947,13 +962,15 @@ class Handlers:
             # 只改 sub 时 RSS 与过滤逻辑还在按旧 subgroup_id 拉取。
             subgroups = data.get("subgroups") or []
             subgroup_id = ""
-            for sg in subgroups:
-                if not isinstance(sg, dict):
-                    continue
-                if str(sg.get("name") or "") in selected:
-                    subgroup_id = str(sg.get("subgroup_id") or "").strip()
-                    if subgroup_id:
-                        break
+            # 仅单字幕组时绑定 subgroup_id；多字幕组叠加时清空 subgroup_id 以便按完整 subs 列表抓取
+            if len(selected) == 1:
+                for sg in subgroups:
+                    if not isinstance(sg, dict):
+                        continue
+                    if str(sg.get("name") or "") == selected[0]:
+                        subgroup_id = str(sg.get("subgroup_id") or "").strip()
+                        if subgroup_id:
+                            break
             ok1 = self.bangumi_service.update_bangumi(bgm_id_str, "subs", selected)
             ok2 = self.bangumi_service.update_bangumi(bgm_id_str, "sub", selected[0])
             self.bangumi_service.update_bangumi(bgm_id_str, "subgroup_id", subgroup_id)
@@ -1330,27 +1347,79 @@ class Handlers:
                         reply_markup=None,
                     )
                 try:
-                    subgroups = await self.bangumi_service.fetch_mikan_subgroups(
-                        mikan_id
+                    subgroups = list(
+                        await self.bangumi_service.fetch_mikan_subgroups(mikan_id) or []
                     )
                 except Exception:
                     logger.exception(f"获取 Mikan 字幕组失败 | bgm_id={bgm_id}")
                     subgroups = []
-            if subgroups:
-                current = [
-                    x
-                    for x in (
-                        info.get("subs") or ([info["sub"]] if info.get("sub") else [])
-                    )
-                    if x
-                ]
-                await state.update_data(selected_subs=current, subgroups=subgroups)
-                if msg:
-                    await self._show_sub_picker(
-                        msg, subgroups, selected=current, mode="edit", bgm_id=bgm_id
-                    )
-                await cb.answer()
-                return
+            current = [
+                x
+                for x in (
+                    info.get("subs") or ([info["sub"]] if info.get("sub") else [])
+                )
+                if x
+            ]
+            # 合并已有字幕组到候选列表，确保可叠加/取消已配置项（即使 Mikan 列表为空）
+            existing_names = {
+                str(sg.get("name") or "") for sg in subgroups if isinstance(sg, dict)
+            }
+            for cur_name in current:
+                if cur_name not in existing_names:
+                    subgroups.append({"name": cur_name, "subgroup_id": ""})
+                    existing_names.add(cur_name)
+            await state.update_data(selected_subs=current, subgroups=subgroups)
+            if msg:
+                await self._show_sub_picker(
+                    msg, subgroups, selected=current, mode="edit", bgm_id=bgm_id
+                )
+            await cb.answer()
+            return
+
+        if field in ("sublang", "format"):
+            info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+            presets = (
+                ["CHS", "CHT", "JPN", "ENG", "简日", "繁日", "简繁"]
+                if field == "sublang"
+                else ["MP4", "MKV", "H264", "H265", "AAC", "FLAC", "10bit", "WebRip", "BDRip"]
+            )
+            current = [str(x).strip() for x in (info.get(field) or []) if str(x).strip()]
+            options = list(presets)
+            for cur_val in current:
+                if cur_val not in options:
+                    options.append(cur_val)
+            await state.update_data(
+                edit_multi_bgm_id=bgm_id,
+                edit_multi_field=field,
+                edit_multi_options=options,
+                edit_multi_selected=current,
+            )
+            if msg:
+                await self._show_multi_field_picker(
+                    msg, bgm_id, field, options, current, edit=True
+                )
+            await cb.answer()
+            return
+
+        if field == "prefer_res":
+            info = self.bangumi_service.get_all_bangumis().get(bgm_id, {})
+            cur_res = info.get("prefer_res") or "未设置"
+            builder = InlineKeyboardBuilder()
+            for res in ("2160P", "1080P", "720P"):
+                mark = "✅ " if cur_res == res else ""
+                builder.button(
+                    text=f"{mark}{res}", callback_data=f"edit_res:{bgm_id}:{res}"
+                )
+            builder.button(text="不限（清空）", callback_data=f"edit_res:{bgm_id}:")
+            builder.button(text="取消", callback_data="edit_cancel")
+            builder.adjust(3, 1, 1)
+            if msg:
+                await msg.edit_text(
+                    f"修改《{info.get('mainname', bgm_id)}》的 {desc}（当前：{cur_res}）：",
+                    reply_markup=builder.as_markup(),
+                )
+            await cb.answer()
+            return
 
         if ftype == "bool":
             builder = InlineKeyboardBuilder()
@@ -1407,6 +1476,211 @@ class Handlers:
                 )
             else:
                 await msg.edit_text("更新失败。")
+        await state.clear()
+        await cb.answer()
+
+    async def _show_multi_field_picker(
+        self,
+        target,
+        bgm_id: str,
+        field: str,
+        options: list[str],
+        selected: list[str],
+        edit: bool = True,
+    ):
+        """展示可多选叠加的字段编辑面板（sublang / format）。"""
+        desc = EDITABLE_FIELDS.get(field, (field, "", ""))[0]
+        name = (
+            self.bangumi_service.get_all_bangumis()
+            .get(bgm_id, {})
+            .get("mainname", bgm_id)
+        )
+        builder = InlineKeyboardBuilder()
+        for idx, opt in enumerate(options):
+            checked = "✅ " if opt in selected else "☐ "
+            builder.button(
+                text=f"{checked}{opt}",
+                callback_data=f"edit_mtog:{bgm_id}:{field}:{idx}",
+            )
+        opt_rows = [3] * (len(options) // 3)
+        if len(options) % 3:
+            opt_rows.append(len(options) % 3)
+        builder.button(
+            text="✏️ 手动叠加", callback_data=f"edit_mman:{bgm_id}:{field}"
+        )
+        builder.button(
+            text="🗑 清空", callback_data=f"edit_mclr:{bgm_id}:{field}"
+        )
+        builder.button(
+            text=f"✅ 确认保存（已选 {len(selected)} 项）",
+            callback_data=f"edit_mcfm:{bgm_id}:{field}",
+        )
+        builder.button(text="取消", callback_data="edit_cancel")
+        builder.adjust(*opt_rows, 2, 1, 1)
+        selected_text = "、".join(selected) if selected else "（未选）"
+        text = (
+            f"编辑《{name}》的 {desc}（点击可多选叠加）：\n"
+            f"当前已选：{selected_text}"
+        )
+        if edit and hasattr(target, "edit_text"):
+            await target.edit_text(text, reply_markup=builder.as_markup())
+        else:
+            await target.answer(text, reply_markup=builder.as_markup())
+
+    async def cb_edit_multi_toggle(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 3)
+        if len(parts) < 4 or not parts[3].isdigit():
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, field, idx_str = parts
+        idx = int(idx_str)
+        data = await state.get_data()
+        options: list[str] = list(data.get("edit_multi_options") or [])
+        selected: list[str] = list(data.get("edit_multi_selected") or [])
+        if not (0 <= idx < len(options)):
+            await cb.answer("选项已失效，请重新进入 /edit。", show_alert=True)
+            return
+        val = options[idx]
+        if val in selected:
+            selected.remove(val)
+        else:
+            selected.append(val)
+        await state.update_data(edit_multi_selected=selected)
+        msg = _cb_message(cb)
+        await cb.answer()
+        if msg:
+            await self._show_multi_field_picker(
+                msg, bgm_id, field, options, selected, edit=True
+            )
+
+    async def cb_edit_multi_clear(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, field = parts
+        data = await state.get_data()
+        options: list[str] = list(data.get("edit_multi_options") or [])
+        await state.update_data(edit_multi_selected=[])
+        msg = _cb_message(cb)
+        await cb.answer("已清空选择")
+        if msg:
+            await self._show_multi_field_picker(
+                msg, bgm_id, field, options, [], edit=True
+            )
+
+    async def cb_edit_multi_manual(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, field = parts
+        desc = EDITABLE_FIELDS.get(field, (field, "", ""))[0]
+        await state.update_data(edit_multi_bgm_id=bgm_id, edit_multi_field=field)
+        await state.set_state(Bangumi.waiting_for_edit_multi_manual)
+        msg = _cb_message(cb)
+        if msg:
+            await msg.edit_text(
+                f"请输入要叠加到 {desc} 的内容（支持逗号分隔多项，发送 /cancel 取消）：",
+                reply_markup=None,
+            )
+        await cb.answer()
+
+    async def receive_edit_multi_manual(self, message: types.Message, state: FSMContext):
+        raw = (message.text or "").strip()
+        if not raw:
+            await message.answer("输入不能为空，请重新输入：")
+            return
+        items = [x.strip() for x in re.split(r"[,，]", raw) if x.strip()]
+        if not items:
+            await message.answer("未识别到有效内容，请重新输入：")
+            return
+        data = await state.get_data()
+        bgm_id = data.get("edit_multi_bgm_id") or ""
+        field = data.get("edit_multi_field") or ""
+        options: list[str] = list(data.get("edit_multi_options") or [])
+        selected: list[str] = list(data.get("edit_multi_selected") or [])
+        for it in items:
+            if it not in options:
+                options.append(it)
+            if it not in selected:
+                selected.append(it)
+        await state.update_data(
+            edit_multi_options=options, edit_multi_selected=selected
+        )
+        await state.set_state(None)
+        wait_msg = await message.answer("已叠加，返回选择界面…")
+        await self._show_multi_field_picker(
+            wait_msg, bgm_id, field, options, selected, edit=True
+        )
+
+    async def cb_edit_multi_confirm(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, field = parts
+        data = await state.get_data()
+        selected: list[str] = list(data.get("edit_multi_selected") or [])
+        ok = self.bangumi_service.update_bangumi(bgm_id, field, selected)
+        if ok and field in _CHANNEL_SYNC_FIELDS:
+            await self._resync_entry_channels(cb.bot, bgm_id, {field})
+        name = (
+            self.bangumi_service.get_all_bangumis()
+            .get(bgm_id, {})
+            .get("mainname", bgm_id)
+        )
+        desc = EDITABLE_FIELDS.get(field, (field, "", ""))[0]
+        msg = _cb_message(cb)
+        if msg:
+            if ok:
+                display = "、".join(selected) if selected else "（空）"
+                suffix = "（频道信息已同步）" if field in _CHANNEL_SYNC_FIELDS else ""
+                await msg.edit_text(
+                    f"已更新《{name}》\n{desc} = {display}{suffix}",
+                    reply_markup=None,
+                )
+            else:
+                await msg.edit_text("更新失败。", reply_markup=None)
+        await state.clear()
+        await cb.answer()
+
+    async def cb_edit_set_res(self, cb: types.CallbackQuery, state: FSMContext):
+        if not self._is_admin_cb(cb):
+            await cb.answer("权限不足。", show_alert=True)
+            return
+        parts = (cb.data or "").split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, res_val = parts
+        ok = self.bangumi_service.update_bangumi(bgm_id, "prefer_res", res_val)
+        name = (
+            self.bangumi_service.get_all_bangumis()
+            .get(bgm_id, {})
+            .get("mainname", bgm_id)
+        )
+        msg = _cb_message(cb)
+        if msg:
+            if ok:
+                await msg.edit_text(
+                    f"已更新《{name}》\n偏好分辨率 = {res_val or '不限'}",
+                    reply_markup=None,
+                )
+            else:
+                await msg.edit_text("更新失败。", reply_markup=None)
         await state.clear()
         await cb.answer()
 
@@ -2667,19 +2941,25 @@ class Handlers:
             logger.warning(f"upload_ep 文件频道未配置 | bgm_id={bgm_id} user={uid}")
             return False
 
-        canonical_filename = self._build_canonical_from_tg_filename(
-            tg_filename=filename,
-            known_title=mainname,
-            ep=int(ep),
-            aliases=aliases,
-        ) or self._build_canonical_filename(
-            sub_group=parsed_sub_group or sub,
-            mainname=mainname,
-            ep=int(ep),
-            fmt_list=fmt_list,
-            langs=sublang,
-            original_filename=filename,
-        )
+        # 优先保留上传文件自带的真实原始文件名，仅在无有效文件名时回退重建
+        raw_fn = (filename or "").strip()
+        _GENERIC_NAMES = {"video.mp4", "video.mkv", "file", "document", "unknown"}
+        if raw_fn and raw_fn.lower() not in _GENERIC_NAMES:
+            display_original_name = raw_fn
+        else:
+            display_original_name = self._build_canonical_from_tg_filename(
+                tg_filename=filename,
+                known_title=mainname,
+                ep=int(ep),
+                aliases=aliases,
+            ) or self._build_canonical_filename(
+                sub_group=parsed_sub_group or sub,
+                mainname=mainname,
+                ep=int(ep),
+                fmt_list=fmt_list,
+                langs=sublang,
+                original_filename=filename,
+            )
 
         caption = (
             f"名称： {name_tags}\n"
@@ -2690,13 +2970,11 @@ class Handlers:
             f"格式： {fmt_tags}\n"
             + (f"标签： {tag_line}\n" if tag_line else "")
             + f"Bangumi：https://bgm.tv/subject/{bgm_id}\n"
-            f"原始名称：{canonical_filename}"
+            f"原始名称：{display_original_name}"
         )
 
-        # 仅在 caption 最后一行展示重建后的标准名，不改 Telegram 媒体对象本身文件名
-
         logger.info(
-            f"upload_ep 重建文件名 | original={filename!r} canonical={canonical_filename!r}"
+            f"upload_ep 原始名称 | original={filename!r} display={display_original_name!r}"
         )
 
         try:
@@ -2731,7 +3009,7 @@ class Handlers:
             "season_text": season_text,
             "fmt_tags": fmt_tags,
             "tag_line": tag_line,
-            "original_name": canonical_filename,
+            "original_name": display_original_name,
         }
         self.bangumi_service._save_bangumis()
 
@@ -3229,8 +3507,15 @@ class Handlers:
                 f"《{name}》\n正在爬取 Mikan 字幕组列表，请稍候...", reply_markup=None
             )
         await cb.answer()
-        subgroups = await self.bangumi_service.fetch_mikan_subgroups(mikan_id)
-        current_subs = info.get("subs") or ([info["sub"]] if info.get("sub") else [])
+        subgroups = list(await self.bangumi_service.fetch_mikan_subgroups(mikan_id) or [])
+        current_subs = [
+            x for x in (info.get("subs") or ([info["sub"]] if info.get("sub") else [])) if x
+        ]
+        existing_names = {str(sg.get("name") or "") for sg in subgroups if isinstance(sg, dict)}
+        for cur_name in current_subs:
+            if cur_name not in existing_names:
+                subgroups.append({"name": cur_name, "subgroup_id": ""})
+                existing_names.add(cur_name)
         await state.update_data(
             selected_subs=current_subs,
             subgroups=subgroups,

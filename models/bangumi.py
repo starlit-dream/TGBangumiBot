@@ -9,6 +9,7 @@ class Bangumi(StatesGroup):
     waiting_for_remove_bangumi_id = State()
     # /edit
     waiting_for_edit_value = State()
+    waiting_for_edit_multi_manual = State()
     waiting_for_alias_manual = State()
     # /force_dl
     waiting_for_force_dl_ep = State()

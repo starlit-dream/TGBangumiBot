@@ -821,6 +821,22 @@ class BangumiService:
         )
 
     @staticmethod
+    def _resolve_real_filename(
+        got_name: str, got_path: str = "", fallback_title: str = ""
+    ) -> str:
+        """统一提取下载后得到的真实视频文件名（不带本地冲突时间戳，补齐扩展名）。"""
+        raw = os.path.basename((got_name or "").strip())
+        path_base = os.path.basename((got_path or "").strip())
+        if not raw:
+            raw = path_base or (fallback_title or "").strip()
+        if raw and path_base:
+            _, raw_ext = os.path.splitext(raw)
+            _, path_ext = os.path.splitext(path_base)
+            if not raw_ext and path_ext:
+                raw = f"{raw}{path_ext}"
+        return raw
+
+    @staticmethod
     def _build_file_channel_body(
         bgm_id: str,
         name_tags: str,
@@ -1155,6 +1171,7 @@ class BangumiService:
         bot,
         radio_channel,
         file_channel,
+        defer_retry: bool = False,
     ) -> bool:
         """处理单行种子数据。返回 True 表示已处理过该 hash（停止继续遍历）；False 表示是新条目已推送。"""
         try:
@@ -1266,11 +1283,15 @@ class BangumiService:
                 )
 
             if got_path and os.path.exists(got_path):
+                real_name = self._resolve_real_filename(got_name, got_path, title)
+                self._update_entry_from_torrent_info(entry, real_name)
+                sublang = entry.get("sublang") or sublang
+                fmt_list = entry.get("format") or fmt_list
                 file_msg_id = await self._upload_video_to_file_channel(
                     bot,
                     file_channel,
                     got_path,
-                    got_name or os.path.basename(got_path),
+                    real_name,
                     bgm_id,
                     bgm_data,
                     entry,
@@ -1289,6 +1310,25 @@ class BangumiService:
                     logger.info(f"本地文件已删除 | path={got_path}")
                 except Exception:
                     logger.exception(f"删除本地文件失败 | path={got_path}")
+                if not file_msg_id:
+                    logger.warning(
+                        f"视频上传失败，回滚进度并加入重试队列 | bgm_id={bgm_id} hash={torrent_hash[:8]}…"
+                    )
+                    if not defer_retry:
+                        self._enqueue_retry(
+                            bgm_id,
+                            magnet,
+                            title,
+                            self._extract_keepshare_link(row),
+                        )
+                    else:
+                        if torrent_hash in sent_hashes:
+                            sent_hashes.remove(torrent_hash)
+                        entry["nowep"] = len(sent_hashes)
+                        if entry.get("last_sent_hash") == torrent_hash:
+                            entry["last_sent_hash"] = sent_hashes[-1] if sent_hashes else ""
+                        self._save_bangumis()
+                    return False
             elif not qbittorrent_service and not pikpak_enabled:
                 # 既没有 qBT 也没开 PikPak：只能发文字占位
                 file_msg_id = await self._send_file_channel_text(
@@ -1313,12 +1353,20 @@ class BangumiService:
                     f"hash={torrent_hash[:8]}…"
                 )
                 self._mark_bad_hash(bgm_id, torrent_hash)
-                self._enqueue_retry(
-                    bgm_id,
-                    magnet,
-                    title,
-                    self._extract_keepshare_link(row),
-                )
+                if not defer_retry:
+                    self._enqueue_retry(
+                        bgm_id,
+                        magnet,
+                        title,
+                        self._extract_keepshare_link(row),
+                    )
+                else:
+                    if torrent_hash in sent_hashes:
+                        sent_hashes.remove(torrent_hash)
+                    entry["nowep"] = len(sent_hashes)
+                    if entry.get("last_sent_hash") == torrent_hash:
+                        entry["last_sent_hash"] = sent_hashes[-1] if sent_hashes else ""
+                    self._save_bangumis()
                 return False
 
             # 记录文件频道消息 ID
@@ -1573,11 +1621,15 @@ class BangumiService:
                 )
 
             if got_path and os.path.exists(got_path):
+                real_name = self._resolve_real_filename(got_name, got_path, title)
+                self._update_entry_from_torrent_info(info, real_name)
+                sublang = info.get("sublang") or sublang
+                fmt_list = info.get("format") or fmt_list
                 file_msg_id = await self._upload_video_to_file_channel(
                     bot,
                     file_channel,
                     got_path,
-                    got_name or os.path.basename(got_path),
+                    real_name,
                     bgm_id,
                     bgm_data,
                     info,
@@ -1595,6 +1647,12 @@ class BangumiService:
                     os.remove(got_path)
                 except Exception:
                     logger.exception(f"RSS: 删除本地文件失败 | path={got_path}")
+                if not file_msg_id:
+                    logger.warning(
+                        f"RSS: 视频上传失败，入重试队列 | bgm_id={bgm_id} hash={torrent_hash[:8]}…"
+                    )
+                    self._enqueue_retry(bgm_id, magnet, title)
+                    continue
             elif not qbittorrent_service and not pikpak_enabled:
                 file_msg_id = await self._send_file_channel_text(
                     bot,
@@ -1774,6 +1832,9 @@ class BangumiService:
         subs_list = entry.get("subs") or (
             [entry["sub"]] if entry.get("sub") else []
         )
+        real_name = self._resolve_real_filename(filename, file_path, title)
+        self._update_entry_from_torrent_info(entry, real_name)
+        filename = real_name
         sub = subs_list[0] if subs_list else ""
         sublang = entry.get("sublang") or ["CHS"]
         fmt_list = entry.get("format") or ["MP4", "H264", "AAC"]
@@ -2448,6 +2509,8 @@ class BangumiService:
 
             single_ep_mode = nowep > 0
             before_nowep = int(self.bangumis.get(bgm_id, {}).get("nowep") or 0)
+            use_defer = single_ep_mode and len(rows) > 1
+            pushed = False
             for row in rows:
                 # 返回 True 表示遇到已处理过的 hash，停止遍历
                 stop = await self._process_torrent_row(
@@ -2459,13 +2522,25 @@ class BangumiService:
                     bot,
                     radio_channel,
                     file_channel,
+                    defer_retry=use_defer,
                 )
                 if stop:
                     break
                 if single_ep_mode:
                     after_nowep = int(self.bangumis.get(bgm_id, {}).get("nowep") or 0)
                     if after_nowep > before_nowep:
+                        pushed = True
                         break
+            if use_defer and not pushed and rows:
+                # 本集全部候选种子均下载/上传失败，将优先级最高的候选加入重试队列
+                first_mag, first_title = self._extract_magnet(rows[0])
+                if first_mag:
+                    self._enqueue_retry(
+                        bgm_id,
+                        first_mag,
+                        first_title or self._row_title(rows[0]) or "未知标题",
+                        self._extract_keepshare_link(rows[0]),
+                    )
         except Exception:
             name = self.bangumis.get(bgm_id, {}).get("mainname", "?")
             logger.exception(
@@ -2681,12 +2756,25 @@ class BangumiService:
                     f"等待下载 | hash={torrent_hash[:8]}… state={state} progress={progress:.1%} "
                     f"elapsed={elapsed}s"
                 )
-                # 死种早退：元数据都拿不到、进度为零的种子不必等满 2 小时
+                if state in {"error", "missingFiles", "unknown"}:
+                    logger.warning(
+                        f"qBT 种子状态异常，立即切换兜底 | hash={torrent_hash[:8]}… state={state}"
+                    )
+                    return False, "", ""
+                dlspeed = int(info.get("dlspeed") or 0)
+                # 死种/断种早退：0 进度停滞 180s 或中途 0 速停滞 300s 及时切 PikPak 兜底
                 if progress <= 0 and state in {"metaDL", "stalledDL", "queuedDL"}:
                     stalled += self.qbt_poll_interval
                     if stalled >= 180:
                         logger.warning(
                             f"下载停滞超过 180s，判定为死种 | hash={torrent_hash[:8]}… state={state}"
+                        )
+                        return False, "", ""
+                elif progress < 1.0 and state == "stalledDL" and dlspeed <= 0:
+                    stalled += self.qbt_poll_interval
+                    if stalled >= 300:
+                        logger.warning(
+                            f"下载中途停滞超过 300s（progress={progress:.1%}），切换兜底 | hash={torrent_hash[:8]}…"
                         )
                         return False, "", ""
                 else:
@@ -3011,56 +3099,59 @@ class BangumiService:
             tag_line=tag_line,
             original_name=filename,
         )
-        try:
-            video = FSInputFile(file_path, filename=filename)
-            meta = await asyncio.to_thread(_probe_video_meta, file_path)
-            if meta:
-                logger.info(f"视频元数据 | file={filename} meta={meta}")
-            msg = await bot.send_video(
-                file_channel,
-                video=video,
-                caption=caption,
-                supports_streaming=True,
-                duration=meta.get("duration"),
-                width=meta.get("width"),
-                height=meta.get("height"),
-                request_timeout=self.upload_timeout,
-            )
-            logger.info(
-                f"视频上传成功 | channel={file_channel} msg_id={msg.message_id} file={filename}"
-            )
-            ep_meta = entry.setdefault("ep_message_meta", {})
-            ep_meta[str(nowep)] = {
-                "message_id": msg.message_id,
-                "kind": "caption",
-                "fin_tag": fin_tag,
-                "sub_tag": sub_tag,
-                "lang_tags": lang_tags,
-                "season_text": season_text,
-                "fmt_tags": fmt_tags,
-                "tag_line": tag_line,
-                "original_name": filename,
-            }
-            return msg.message_id
-        except Exception:
-            logger.exception(f"上传视频失败 | channel={file_channel} file={file_path}")
-            # 失败时降级为纯文字
-            return await self._send_file_channel_text(
-                bot,
-                file_channel,
-                bgm_id,
-                bgm_data,
-                entry,
-                nowep,
-                ep_count,
-                mainname,
-                nametag,
-                sub,
-                sublang,
-                fmt_list,
-                season_text,
-                title,
-            )
+        from aiogram.exceptions import TelegramRetryAfter
+
+        meta = await asyncio.to_thread(_probe_video_meta, file_path)
+        if meta:
+            logger.info(f"视频元数据 | file={filename} meta={meta}")
+
+        for attempt in range(2):
+            try:
+                video = FSInputFile(file_path, filename=filename)
+                msg = await bot.send_video(
+                    file_channel,
+                    video=video,
+                    caption=caption,
+                    supports_streaming=True,
+                    duration=meta.get("duration"),
+                    width=meta.get("width"),
+                    height=meta.get("height"),
+                    request_timeout=self.upload_timeout,
+                )
+                logger.info(
+                    f"视频上传成功 | channel={file_channel} msg_id={msg.message_id} file={filename}"
+                )
+                ep_meta = entry.setdefault("ep_message_meta", {})
+                ep_meta[str(nowep)] = {
+                    "message_id": msg.message_id,
+                    "kind": "caption",
+                    "fin_tag": fin_tag,
+                    "sub_tag": sub_tag,
+                    "lang_tags": lang_tags,
+                    "season_text": season_text,
+                    "fmt_tags": fmt_tags,
+                    "tag_line": tag_line,
+                    "original_name": filename,
+                }
+                return msg.message_id
+            except TelegramRetryAfter as e:
+                if attempt == 0:
+                    wait_s = max(1, int(getattr(e, "retry_after", 5))) + 1
+                    logger.warning(
+                        f"上传视频触发限流，{wait_s}s 后重试 | channel={file_channel} file={filename}"
+                    )
+                    await asyncio.sleep(wait_s)
+                    continue
+                logger.exception(f"上传视频限流重试仍失败 | channel={file_channel} file={file_path}")
+            except Exception:
+                if attempt == 0:
+                    logger.warning(
+                        f"上传视频首次失败，3s 后重试 | channel={file_channel} file={filename}"
+                    )
+                    await asyncio.sleep(3)
+                    continue
+                logger.exception(f"上传视频失败 | channel={file_channel} file={file_path}")
+        return 0
 
     async def _push_radio_channel(
         self,
@@ -3524,10 +3615,11 @@ class BangumiService:
                                 url, name or title
                             )
                             if path and os.path.exists(path):
+                                real_name = self._resolve_real_filename(name, path, title)
                                 logger.info(
-                                    f"PikPak 分享转存取回成功 | name={name} path={path}"
+                                    f"PikPak 分享转存取回成功 | name={real_name} path={path}"
                                 )
-                                return path, os.path.basename(path)
+                                return path, real_name
                     finally:
                         cleanup_id = getattr(pikpak_service, "last_root_id", "") or file_id
                         try:
@@ -3557,7 +3649,7 @@ class BangumiService:
             except Exception:
                 logger.debug("清理云端离线文件失败")
         if path and os.path.exists(path):
-            return path, os.path.basename(path)
+            return path, self._resolve_real_filename(name, path, title)
         return "", ""
 
     async def _download_url_to_file(self, url: str, file_name: str) -> str:

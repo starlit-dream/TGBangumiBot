@@ -16,15 +16,18 @@ def _extract_date_iso(value: Any) -> str:
     if not s:
         return ""
 
-    m = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", s)
-    if m:
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        return f"{y:04d}-{mo:02d}-{d:02d}"
-
-    m = re.search(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", s)
-    if m:
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        return f"{y:04d}-{mo:02d}-{d:02d}"
+    for pat in (
+        r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})",
+        r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日",
+    ):
+        m = re.search(pat, s)
+        if m:
+            y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            try:
+                datetime(y, mo, d)
+                return f"{y:04d}-{mo:02d}-{d:02d}"
+            except ValueError:
+                return ""
 
     return ""
 
@@ -129,6 +132,9 @@ class BangumiInfoExtractor:
                 logger.error(f"Bangumi API 请求失败: {resp.status_code} - {resp.text[:200]}")
                 return None
             data = resp.json()
+            if not isinstance(data, dict):
+                logger.error(f"Bangumi API 返回非对象 JSON: {type(data).__name__}")
+                return None
         except Exception as e:
             logger.error(f"Bangumi API 请求异常: {e}")
             return None

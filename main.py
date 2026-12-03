@@ -79,15 +79,16 @@ bangumi_service = BangumiService(
 )
 
 qbittorrent_service = None
-try:
-    qbittorrent_service = QBittorrentService(
-        QBITTORRENT_HOST, QBITTORRENT_USERNAME, QBITTORRENT_PASSWORD
-    )
-except Exception:
-    qbittorrent_service = None
-    logger.exception(
-        f"QBittorrent 初始化失败，将跳过自动加种 | host={QBITTORRENT_HOST}"
-    )
+if QBITTORRENT_HOST:
+    try:
+        qbittorrent_service = QBittorrentService(
+            QBITTORRENT_HOST, QBITTORRENT_USERNAME, QBITTORRENT_PASSWORD
+        )
+    except Exception:
+        qbittorrent_service = None
+        logger.exception(
+            f"QBittorrent 初始化失败，将跳过自动加种 | host={QBITTORRENT_HOST}"
+        )
 
 pikpak_service = None
 try:
@@ -132,6 +133,7 @@ handlers = Handlers(
     pikpak_service=pikpak_service,
     radio_channel=RADIO_CHANNEL,
     file_channel=FILE_CHANNEL,
+    use_rss=USE_RSS,
 )
 register_commands(dp, handlers)
 
@@ -321,6 +323,11 @@ async def main():
                 await pikpak_service.close()
             except Exception:
                 logger.debug("关闭 PikPak 客户端异常")
+        if qbittorrent_service:
+            try:
+                qbittorrent_service.close()
+            except Exception:
+                logger.debug("关闭 qBittorrent 客户端异常")
 
 
 if __name__ == "__main__":

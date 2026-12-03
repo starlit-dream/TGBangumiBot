@@ -99,15 +99,31 @@ class PikPakService:
             if not token:
                 logger.warning("PikPak token 为空，跳过保存")
                 return
-            with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "encoded_token": token,
-                        "device_id": getattr(client, "device_id", "") or "",
-                    },
-                    f,
-                )
-            os.chmod(TOKEN_FILE, 0o600)
+            tmp_path = f"{TOKEN_FILE}.tmp.{os.getpid()}"
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {
+                            "encoded_token": token,
+                            "device_id": getattr(client, "device_id", "") or "",
+                        },
+                        f,
+                    )
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, TOKEN_FILE)
+                try:
+                    os.chmod(TOKEN_FILE, 0o600)
+                except Exception:
+                    pass
+            except Exception:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except Exception:
+                        pass
+                raise
         except Exception:
             logger.exception("保存 PikPak token 失败")
 
@@ -333,15 +349,23 @@ class PikPakService:
             self._folder_id = cached
             return cached
         try:
-            listing = await self._client.file_list(size=200, parent_id=None)
-            for f in listing.get("files", []):
-                if f.get("kind") == "drive#folder" and f.get("name") == folder_name:
-                    self._folder_id = f.get("id", "")
-                    self._save_folder(folder_name, self._folder_id)
-                    logger.info(
-                        f"PikPak 复用已有文件夹 | name={folder_name} id={self._folder_id}"
-                    )
-                    return self._folder_id
+            page_token = ""
+            for _ in range(10):
+                kw = {"size": 200, "parent_id": None}
+                if page_token:
+                    kw["next_page_token"] = page_token
+                listing = await self._client.file_list(**kw)
+                for f in listing.get("files", []):
+                    if f.get("kind") == "drive#folder" and f.get("name") == folder_name:
+                        self._folder_id = f.get("id", "")
+                        self._save_folder(folder_name, self._folder_id)
+                        logger.info(
+                            f"PikPak 复用已有文件夹 | name={folder_name} id={self._folder_id}"
+                        )
+                        return self._folder_id
+                page_token = listing.get("next_page_token") or ""
+                if not page_token:
+                    break
             result = await self._client.create_folder(name=folder_name)
             data = result.get("file") or {}
             self._folder_id = data.get("id", "")
@@ -591,7 +615,11 @@ class PikPakService:
 
         if not url:
             return ""
-        if "mypikpak.com/s/" in url:
+        from urllib.parse import urlparse
+
+        parsed_u = urlparse(url)
+        host = (parsed_u.hostname or "").lower()
+        if (host == "mypikpak.com" or host.endswith(".mypikpak.com")) and "/s/" in (parsed_u.path or ""):
             return url
         try:
             async with aiohttp.ClientSession(

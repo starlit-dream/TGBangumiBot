@@ -325,6 +325,7 @@ class Handlers:
         pikpak_service=None,
         radio_channel=None,
         file_channel=None,
+        use_rss: bool = False,
     ):
         self.dp = dp
         self.bangumi_service = bangumi_service
@@ -333,6 +334,7 @@ class Handlers:
         self.pikpak_service = pikpak_service
         self.radio_channel = radio_channel
         self.file_channel = file_channel
+        self.use_rss = bool(use_rss)
 
         # 统一番剧选择翻页/排序用的固定页大小
         self._picker_page_size = 10
@@ -1319,7 +1321,11 @@ class Handlers:
             await cb.answer()
             return
 
-        _, bgm_id, field = cb.data.split(":", 2)
+        parts = cb.data.split(":", 2)
+        if len(parts) < 3:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, field = parts
         if field not in EDITABLE_FIELDS:
             await cb.answer("无效字段。", show_alert=True)
             return
@@ -1459,9 +1465,16 @@ class Handlers:
         if not cb.data:
             await cb.answer()
             return
-        _, bgm_id, field, val_str = cb.data.split(":", 3)
+        parts = cb.data.split(":", 3)
+        if len(parts) < 4:
+            await cb.answer("数据错误。", show_alert=True)
+            return
+        _, bgm_id, field, val_str = parts
+        if field not in EDITABLE_FIELDS or EDITABLE_FIELDS[field][1] != "bool":
+            await cb.answer("无效布尔字段。", show_alert=True)
+            return
         bool_val = val_str == "true"
-        desc = EDITABLE_FIELDS.get(field, (field, "", ""))[0]
+        desc = EDITABLE_FIELDS[field][0]
         ok = self.bangumi_service.update_bangumi(bgm_id, field, bool_val)
         name = (
             self.bangumi_service.get_all_bangumis()
@@ -1709,7 +1722,7 @@ class Handlers:
             await state.clear()
             return
         info = self.bangumi_service.get_all_bangumis().get(str(bgm_id), {})
-        aliases = info.get("aliases") or []
+        aliases = [dict(a) for a in (info.get("aliases") or []) if isinstance(a, dict)]
         if mode == "add":
             key = raw
             value = raw
@@ -1966,16 +1979,29 @@ class Handlers:
                 f"/check 频道未配置 | radio={self.radio_channel} file={self.file_channel}"
             )
             return
-        await message.answer("开始检查所有番剧更新...")
-        logger.info(f"手动触发全量检查 | user={uid}")
+        if self.bangumi_service.is_checking():
+            await message.answer("当前已有检查任务正在执行，请稍后再试。")
+            return
+        mode_label = "RSS" if self.use_rss else "轮询"
+        await message.answer(f"开始检查所有番剧更新（{mode_label}模式）...")
+        logger.info(f"手动触发全量检查 | mode={mode_label} user={uid}")
         try:
-            await self.bangumi_service.check_all_updates(
-                self.qbittorrent_service,
-                self.pikpak_service,
-                message.bot,
-                self.radio_channel,
-                self.file_channel,
-            )
+            if self.use_rss:
+                await self.bangumi_service.check_all_rss_updates(
+                    self.qbittorrent_service,
+                    self.pikpak_service,
+                    message.bot,
+                    self.radio_channel,
+                    self.file_channel,
+                )
+            else:
+                await self.bangumi_service.check_all_updates(
+                    self.qbittorrent_service,
+                    self.pikpak_service,
+                    message.bot,
+                    self.radio_channel,
+                    self.file_channel,
+                )
             await message.answer("检查完成。")
             logger.info(f"手动全量检查完成 | user={uid}")
         except Exception:
@@ -3850,9 +3876,13 @@ class Handlers:
         if not self._is_admin(message):
             await message.answer("权限不足。")
             return
-        await message.answer("🛑 Bot 即将关闭，请稍后手动重新启动。")
-        await asyncio.sleep(1.0)
-        sys.exit(0)
+        await message.answer("🛑 Bot 即将优雅关闭，请稍后手动重新启动。")
+        self.bangumi_service.save_bangumis()
+        await asyncio.sleep(0.8)
+        if self.dp and hasattr(self.dp, "stop_polling"):
+            await self.dp.stop_polling()
+        else:
+            sys.exit(0)
 
     async def cmd_refresh_tags(self, message: types.Message):
         """重新从 bgm.tv 为所有番剧刷新 tags。"""
@@ -4479,7 +4509,7 @@ class Handlers:
             await cb.answer("权限不足。", show_alert=True)
             return
         parts = (cb.data or "").split(":", 2)
-        page = int(parts[1]) if len(parts) > 1 else 0
+        page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
         keyword = parts[2] if len(parts) > 2 else ""
         if not keyword:
             await cb.answer()
@@ -4557,7 +4587,8 @@ class Handlers:
                 pass
 
     async def cb_list_page(self, cb: types.CallbackQuery):
-        page = int((cb.data or "list_page:0").split(":", 1)[1])
+        page_raw = (cb.data or "list_page:0").split(":", 1)[1]
+        page = int(page_raw) if page_raw.isdigit() else 0
         bangumis = self.bangumi_service.get_all_bangumis()
         msg = _cb_message(cb)
         if msg:
@@ -4875,7 +4906,7 @@ class Handlers:
 
     async def cb_bsearch_page(self, cb: types.CallbackQuery):
         parts = (cb.data or "").split(":", 2)
-        page = int(parts[1]) if len(parts) > 1 else 0
+        page = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
         keyword = parts[2] if len(parts) > 2 else ""
         if not keyword:
             await cb.answer()

@@ -247,6 +247,25 @@ class BangumiService:
         self.pikpak_enabled = bool(pikpak_enabled)
 
         self.bangumis = self._load_bangumis()
+        self._bgm_locks: dict[str, asyncio.Lock] = {}
+        self._check_lock: asyncio.Lock | None = None
+        self._bg_tasks: set[asyncio.Task] = set()
+
+    def _get_bgm_lock(self, bgm_id: str | int) -> asyncio.Lock:
+        key = str(bgm_id)
+        lock = self._bgm_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._bgm_locks[key] = lock
+        return lock
+
+    def _get_check_lock(self) -> asyncio.Lock:
+        if self._check_lock is None:
+            self._check_lock = asyncio.Lock()
+        return self._check_lock
+
+    def is_checking(self) -> bool:
+        return self._check_lock is not None and self._check_lock.locked()
 
     def save_bangumis(self) -> None:
         self._save_bangumis()
@@ -1174,6 +1193,8 @@ class BangumiService:
         defer_retry: bool = False,
     ) -> bool:
         """处理单行种子数据。返回 True 表示已处理过该 hash（停止继续遍历）；False 表示是新条目已推送。"""
+        mutated_hash = ""
+        prev_last_hash = ""
         try:
             magnet, title = self._extract_magnet(row)
             if not magnet:
@@ -1210,7 +1231,9 @@ class BangumiService:
                 return False
 
             # 更新 entry：last_sent_hash + nowep 去重计数
+            prev_last_hash = str(entry.get("last_sent_hash") or "")
             sent_hashes.append(torrent_hash)
+            mutated_hash = torrent_hash
             entry["nowep"] = len(sent_hashes)
             # 若格式/语言偏好仍为默认值，尝试用当前标题自动补全。
             self._update_entry_from_torrent_info(entry, title)
@@ -1369,8 +1392,9 @@ class BangumiService:
                     self._save_bangumis()
                 return False
 
-            # 记录文件频道消息 ID
+            # 记录文件频道消息 ID（已成功发出，异常时不再回滚）
             if file_msg_id:
+                mutated_hash = ""
                 ep_message_ids = entry.setdefault("ep_message_ids", {})
                 ep_message_ids[str(nowep)] = file_msg_id
                 self._save_bangumis()
@@ -1423,6 +1447,21 @@ class BangumiService:
             return False  # 新条目已推送，继续遍历剩余行
 
         except Exception:
+            if mutated_hash and bgm_id in self.bangumis:
+                try:
+                    entry_rb = self.bangumis[bgm_id]
+                    sh = entry_rb.get("sent_hashes")
+                    if isinstance(sh, list) and mutated_hash in sh:
+                        sh.remove(mutated_hash)
+                    entry_rb["nowep"] = len(sh) if isinstance(sh, list) else 0
+                    if entry_rb.get("last_sent_hash") == mutated_hash:
+                        entry_rb["last_sent_hash"] = prev_last_hash or (sh[-1] if sh else "")
+                    self._save_bangumis()
+                    logger.warning(
+                        f"异常回滚进度 | bgm_id={bgm_id} hash={mutated_hash[:8]}…"
+                    )
+                except Exception:
+                    logger.exception(f"异常回滚进度失败 | bgm_id={bgm_id}")
             title_safe = ""
             try:
                 tds = row.select("td")
@@ -1716,6 +1755,18 @@ class BangumiService:
         self, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
     ) -> None:
         """RSS 模式：并发检查所有 active 番剧的 RSS 更新。"""
+        lock = self._get_check_lock()
+        if lock.locked():
+            logger.info("上一轮检查尚未完成，跳过本次 RSS 检查")
+            return
+        async with lock:
+            await self._check_all_rss_updates_impl(
+                qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+            )
+
+    async def _check_all_rss_updates_impl(
+        self, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+    ) -> None:
         logger.info("开始 RSS 检查所有番剧更新...")
         # 先处理重试队列
         for bgm_id, info in list(self.bangumis.items()):
@@ -2183,6 +2234,18 @@ class BangumiService:
         self, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
     ) -> None:
         """并发检查所有番剧的更新（先处理重试队列，再检查新集）。"""
+        lock = self._get_check_lock()
+        if lock.locked():
+            logger.info("上一轮检查尚未完成，跳过本次全量检查")
+            return
+        async with lock:
+            await self._check_all_updates_impl(
+                qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+            )
+
+    async def _check_all_updates_impl(
+        self, qbittorrent_service, pikpak_service, bot, radio_channel, file_channel
+    ) -> None:
         logger.info("开始检查所有番剧更新...")
         # 先处理重试队列
         for bgm_id, info in list(self.bangumis.items()):
@@ -2198,7 +2261,7 @@ class BangumiService:
                 )
         async with aiohttp.ClientSession() as session:
             tasks = []
-            for bgm_id, info in self.bangumis.items():
+            for bgm_id, info in list(self.bangumis.items()):
                 if not info.get("active", info.get("enabled", True)):
                     continue
                 tasks.append(
@@ -2443,7 +2506,30 @@ class BangumiService:
         radio_channel,
         file_channel,
     ) -> None:
-        """检查单个番剧的更新。"""
+        """检查单个番剧的更新（按 bgm_id 加锁避免并发竞态）。"""
+        async with self._get_bgm_lock(bgm_id):
+            await self._check_single_bangumi_locked(
+                session,
+                bgm_id,
+                info,
+                qbittorrent_service,
+                pikpak_service,
+                bot,
+                radio_channel,
+                file_channel,
+            )
+
+    async def _check_single_bangumi_locked(
+        self,
+        session: aiohttp.ClientSession,
+        bgm_id: str,
+        info: dict,
+        qbittorrent_service,
+        pikpak_service,
+        bot,
+        radio_channel,
+        file_channel,
+    ) -> None:
         try:
             mikan_id = info.get("mikanid", info.get("mikan_id"))
             html = await self._fetch_mikan_updates(session, mikan_id, info)
@@ -3186,6 +3272,7 @@ class BangumiService:
                     )
                 msg1_id = msg1.message_id
                 entry["radio_msg1_id"] = msg1_id
+                entry["radio_msg1_has_photo"] = bool(image_url)
                 self._save_bangumis()
                 logger.info(f"合集频道第一条已发送 | bgm_id={bgm_id} msg_id={msg1_id}")
             except Exception:
@@ -3226,27 +3313,58 @@ class BangumiService:
     async def _update_radio_msg1(
         self, bot, radio_channel, bgm_id: str, bgm_data: dict, entry: dict, msg1_id: int
     ) -> None:
-        """编辑合集频道第一条消息，仅更新当前进度/预计集数/放送结束。"""
+        """编辑合集频道第一条消息，自动兼容图文/纯文本双向回退。"""
         text1 = await self._build_radio_msg1(bgm_id, bgm_data, entry)
-        image_url = bgm_data.get("image_url") or ""
+        has_photo = entry.get("radio_msg1_has_photo")
+        if has_photo is None:
+            has_photo = bool(bgm_data.get("image_url"))
         try:
-            if image_url:
-                await bot.edit_message_caption(
-                    chat_id=radio_channel,
-                    message_id=msg1_id,
-                    caption=text1,
-                    parse_mode="HTML",
-                )
+            if has_photo:
+                try:
+                    await bot.edit_message_caption(
+                        chat_id=radio_channel,
+                        message_id=msg1_id,
+                        caption=text1,
+                        parse_mode="HTML",
+                    )
+                except Exception as e:
+                    if "there is no caption" in str(e).lower() or "not modified" not in str(e).lower():
+                        await bot.edit_message_text(
+                            text1,
+                            chat_id=radio_channel,
+                            message_id=msg1_id,
+                            parse_mode="HTML",
+                            disable_web_page_preview=True,
+                        )
+                        entry["radio_msg1_has_photo"] = False
+                        self._save_bangumis()
+                    else:
+                        raise
             else:
-                await bot.edit_message_text(
-                    text1,
-                    chat_id=radio_channel,
-                    message_id=msg1_id,
-                    parse_mode="HTML",
-                    disable_web_page_preview=True,
-                )
+                try:
+                    await bot.edit_message_text(
+                        text1,
+                        chat_id=radio_channel,
+                        message_id=msg1_id,
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
+                except Exception as e:
+                    if "there is no text" in str(e).lower():
+                        await bot.edit_message_caption(
+                            chat_id=radio_channel,
+                            message_id=msg1_id,
+                            caption=text1,
+                            parse_mode="HTML",
+                        )
+                        entry["radio_msg1_has_photo"] = True
+                        self._save_bangumis()
+                    else:
+                        raise
             logger.info(f"合集频道第一条已更新进度 | bgm_id={bgm_id} msg_id={msg1_id}")
-        except Exception:
+        except Exception as e:
+            if "message is not modified" in str(e).lower():
+                return
             logger.exception(
                 f"更新合集频道第一条失败 | bgm_id={bgm_id} msg_id={msg1_id}"
             )
@@ -3536,18 +3654,22 @@ class BangumiService:
         if not magnet:
             return False, f"找到标题但无法提取磁力链接\n{matched_title}"
 
-        asyncio.create_task(
-            self._process_torrent_row(
-                matched_row,
-                bgm_id,
-                info,
-                qbittorrent_service,
-                pikpak_service,
-                bot,
-                radio_channel,
-                file_channel,
-            )
-        )
+        async def _run_force():
+            async with self._get_bgm_lock(bgm_id):
+                await self._process_torrent_row(
+                    matched_row,
+                    bgm_id,
+                    info,
+                    qbittorrent_service,
+                    pikpak_service,
+                    bot,
+                    radio_channel,
+                    file_channel,
+                )
+
+        task = asyncio.create_task(_run_force())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
         logger.info(f"强制下载任务已提交 | title={matched_title}")
         return True, f"已提交下载任务，完成后自动推送\n{matched_title}"
 

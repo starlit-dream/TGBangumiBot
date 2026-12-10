@@ -6,6 +6,7 @@ from models.bangumi import Bangumi
 
 PUBLIC_COMMAND_SPECS: list[tuple[str, str]] = [
     ("start", "查看使用说明"),
+    ("help", "查看使用说明"),
     ("list", "查看订阅列表"),
     ("search", "搜索番剧并匹配订阅"),
     ("s", "搜索番剧并匹配订阅"),
@@ -43,6 +44,41 @@ ADMIN_COMMAND_SPECS: list[tuple[str, str]] = [
     ("revoke_ep", "撤回已发布单集"),
 ]
 
+_ADMIN_COMMAND_GROUPS: list[tuple[str, list[str]]] = [
+    ("🔍 常用查询", ["start", "help", "list", "search", "s", "searchbangumi", "cancel"]),
+    ("📺 订阅管理", ["add", "search2add", "edit", "remove", "set_sub", "manage", "freeze"]),
+    (
+        "⬇️ 下载与发布",
+        [
+            "check",
+            "force_dl",
+            "upload_ep",
+            "revoke_ep",
+            "reset_progress",
+            "refresh_tags",
+            "refresh_titles",
+            "edit_title",
+        ],
+    ),
+    (
+        "⚙️ 状态与运维",
+        [
+            "status",
+            "stats",
+            "health",
+            "logs",
+            "backup",
+            "pikpak_status",
+            "pikpak_relogin",
+            "pikpak_login",
+            "pikpak_set_token",
+            "pikpak_help",
+            "reboot",
+            "shutdown",
+        ],
+    ),
+]
+
 
 def _build_bot_commands(command_specs: list[tuple[str, str]]) -> list[BotCommand]:
     return [
@@ -66,25 +102,38 @@ def get_default_bot_commands(admin_id: int) -> list[BotCommand]:
 
 
 def render_start_text(is_admin: bool, admin_id: int) -> str:
-    command_specs = PUBLIC_COMMAND_SPECS
-    if is_admin or not admin_id:
-        command_specs = PUBLIC_COMMAND_SPECS + ADMIN_COMMAND_SPECS
-
-    lines = ["Bangumi 自动追番 Bot 已启动。", "", "可用命令："]
-    lines.extend(
-        f"/{command} - {description}" for command, description in command_specs
-    )
-
-    if is_admin or not admin_id:
+    if not (is_admin or not admin_id):
+        lines = ["Bangumi 自动追番 Bot 已启动。", "", "可用命令："]
+        lines.extend(
+            f"/{command} - {description}" for command, description in PUBLIC_COMMAND_SPECS
+        )
         lines.extend(
             [
                 "",
-                "提示：/search 可搜索 Bangumi 并查看本地订阅匹配；/search2add 可搜索后继续进入订阅流程。",
+                "快捷用法：/list 关键词、/search 关键词（或 /s 关键词）。",
+                "提示：如需新增或维护订阅，请联系管理员操作。",
             ]
         )
-    else:
-        lines.extend(["", "提示：如需新增或维护订阅，请联系管理员操作。"])
+        return "\n".join(lines)
 
+    desc_map = dict(PUBLIC_COMMAND_SPECS + ADMIN_COMMAND_SPECS)
+    lines = ["Bangumi 自动追番 Bot 已启动。"]
+    for group_title, cmds in _ADMIN_COMMAND_GROUPS:
+        lines.append("")
+        lines.append(group_title)
+        for cmd in cmds:
+            if cmd in desc_map:
+                lines.append(f"/{cmd} - {desc_map[cmd]}")
+
+    lines.extend(
+        [
+            "",
+            "快捷用法：",
+            "• /add 524707 或 /add https://bgm.tv/subject/524707",
+            "• /search 关键词 | /search2add 关键词 | /list 关键词(或 active/paused)",
+            "• /edit <ID> | /remove <ID> | /check <ID>",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -92,6 +141,7 @@ def register_commands(dp, handlers):
     # 全局 /cancel：在任意 FSM state 下均可打断操作（必须最先注册）
     dp.message.register(handlers.cmd_cancel, Command("cancel"), StateFilter("*"))
     dp.message.register(handlers.cmd_start, Command("start"))
+    dp.message.register(handlers.cmd_start, Command("help"))
     dp.message.register(handlers.cmd_add, Command("add"))
     dp.message.register(handlers.cmd_list, Command("list"))
     dp.message.register(handlers.cmd_edit, Command("edit"))

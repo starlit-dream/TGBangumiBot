@@ -171,5 +171,101 @@ class TestLoggerArchiveRead(unittest.TestCase):
             os.chdir(old_cwd)
 
 
+class TestUsabilityHelpers(unittest.TestCase):
+    def setUp(self):
+        handlers_src = (ROOT / "bot" / "handlers.py").read_text(encoding="utf-8")
+        tree = ast.parse(handlers_src)
+        import re
+
+        ns = {"re": re}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in (
+                "_extract_command_arg",
+                "_extract_id_from_text",
+                "_filter_bangumis",
+            ):
+                exec(ast.get_source_segment(handlers_src, node), ns)
+        self.extract_arg = ns["_extract_command_arg"]
+        self.extract_id = ns["_extract_id_from_text"]
+        self.filter_bgm = ns["_filter_bangumis"]
+
+    def test_extract_command_arg(self):
+        self.assertEqual(self.extract_arg("/search 葬送的芙莉莲"), "葬送的芙莉莲")
+        self.assertEqual(self.extract_arg("/add@MyBot 524707"), "524707")
+        self.assertEqual(self.extract_arg("/list"), "")
+        self.assertEqual(self.extract_arg("plain text"), "")
+
+    def test_extract_id_from_text(self):
+        self.assertEqual(self.extract_id("524707", "bgm"), "524707")
+        self.assertEqual(
+            self.extract_id("https://bgm.tv/subject/524707", "bgm"), "524707"
+        )
+        self.assertEqual(
+            self.extract_id("https://bangumi.tv/subject/400602?foo=1", "bgm"), "400602"
+        )
+        self.assertEqual(
+            self.extract_id("https://mikanani.me/Home/Bangumi/3456", "mikan"), "3456"
+        )
+        self.assertEqual(self.extract_id("0", "bgm"), "")
+        self.assertEqual(self.extract_id("not-an-id", "bgm"), "")
+
+    def test_filter_bangumis(self):
+        sample = {
+            "100": {
+                "mainname": "葬送的芙莉莲",
+                "active": True,
+                "sub": "ANi",
+                "aliases": ["Frieren"],
+            },
+            "200": {
+                "mainname": "迷宫饭",
+                "active": False,
+                "sub": "LoliHouse",
+                "aliases": [],
+            },
+        }
+        active_res, label1 = self.filter_bgm(sample, "active")
+        self.assertEqual(list(active_res.keys()), ["100"])
+        self.assertEqual(label1, "运行中")
+
+        paused_res, label2 = self.filter_bgm(sample, "paused")
+        self.assertEqual(list(paused_res.keys()), ["200"])
+        self.assertEqual(label2, "已暂停")
+
+        kw_res, _ = self.filter_bgm(sample, "frieren")
+        self.assertEqual(list(kw_res.keys()), ["100"])
+
+    def test_render_start_text_grouped(self):
+        cmd_src = (ROOT / "bot" / "commands.py").read_text(encoding="utf-8")
+        tree = ast.parse(cmd_src)
+        ns = {}
+        for node in tree.body:
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                if node.target.id in (
+                    "PUBLIC_COMMAND_SPECS",
+                    "ADMIN_COMMAND_SPECS",
+                    "_ADMIN_COMMAND_GROUPS",
+                ):
+                    exec(ast.get_source_segment(cmd_src, node), ns)
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id in (
+                        "PUBLIC_COMMAND_SPECS",
+                        "ADMIN_COMMAND_SPECS",
+                        "_ADMIN_COMMAND_GROUPS",
+                    ):
+                        exec(ast.get_source_segment(cmd_src, node), ns)
+            elif isinstance(node, ast.FunctionDef) and node.name == "render_start_text":
+                exec(ast.get_source_segment(cmd_src, node), ns)
+        render = ns["render_start_text"]
+        admin_text = render(True, 123)
+        self.assertIn("🔍 常用查询", admin_text)
+        self.assertIn("📺 订阅管理", admin_text)
+        self.assertIn("/help - 查看使用说明", admin_text)
+        pub_text = render(False, 123)
+        self.assertNotIn("📺 订阅管理", pub_text)
+        self.assertIn("/search - 搜索番剧并匹配订阅", pub_text)
+
+
 if __name__ == "__main__":
     unittest.main()
